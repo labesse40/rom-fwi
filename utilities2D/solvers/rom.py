@@ -547,28 +547,15 @@ class AcousticSolver2DRom(AcousticSolver2D):
 
         if not self.solver_rom:
 
-            self.Pn0[:] = 0.0
-            self.Pn1[:] = 0.0
-            self.Pn2[:] = 0.0
-            # Clear the source term at the between-shots boundary: F is
-            # zeroed only on the CURRENT shot's SrcNodes by
-            # update_forward_source_term, so it would otherwise keep the
-            # previous shot's residual injection as a DC ghost source
-            # (see AcousticSolver2D.reset_wavefields). This override does
-            # NOT call the parent, so the parent's fix alone is dead code
-            # for the ROM class's full-order path.
-            self.F[:] = 0.0
+            # The parent zeroes Pn0/Pn1/Pn2 together with their float64
+            # mirrors and clears F; this override previously repeated the
+            # wavefield and F clearing by hand, which left the mirrors stale.
+            super().reset_wavefields(resetall)
 
             if self.order_frechet>0:
                 self.Pfn0[:,:] = 0.0
                 self.Pfn1[:,:] = 0.0
                 self.Pfn2[:,:] = 0.0
-
-            if self.solver_type.lower() in ("inversion","fwi") and resetall:
-                # Reset Adjoint wavefield
-                self.Padj[:] = 0.0
-                # Reset Gradient
-                self.grad[:] = 0.0
 
 
     def update_past_wavefield(self):
@@ -591,8 +578,11 @@ class AcousticSolver2DRom(AcousticSolver2D):
         """
 
         if not self.solver_rom:
-            self.Pn0[:] = self.Pn1[:]
-            self.Pn1[:] = self.Pn2[:]
+            # Rotation of Pn0/Pn1/Pn2 together with their float64 mirrors
+            # (see AcousticSolver2D.update_past_wavefield). The ROM-specific
+            # arrays Pfn0/Pfn1/Pfn2 are plain copies: the Taylor recurrence
+            # reads the three of them in the same step.
+            super().update_past_wavefield()
 
             if self.order_frechet>0:
                 self.Pfn0[:,:] = self.Pfn1[:,:]

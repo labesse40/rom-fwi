@@ -12,7 +12,8 @@ from .snapshots import SnapshotStore
 from mpi4py import MPI
 
 from ..sem.kernels import build_mass_acoustic_sem, build_stiffness_acoustic_sem, build_local_mass_term_sem, \
-                       build_damping_sem, lagrange_nodal_weights, compute_gradient
+                       build_damping_sem, lagrange_nodal_weights, compute_gradient, \
+                       csr_matvec, csc_matvec
 
 
 
@@ -378,17 +379,32 @@ class AcousticSolver2D:
 
         # P-wave Seismogram
         self.PAtRecvs = np.zeros((Nt,nxyr),dtype=np.float64)
-        # P-wave Wavefield at t-1, t, and t+1
-        self.Pn0 = np.zeros((self.subdomain.nx*self.subdomain.ny), dtype=np.float32)
-        self.Pn1 = np.zeros((self.subdomain.nx*self.subdomain.ny), dtype=np.float32)
-        self.Pn2 = np.zeros((self.subdomain.nx*self.subdomain.ny), dtype=np.float32)
-        # Reusable fp64 buffer for the fused mass-matvec combination
-        # (2*Pn1 - Pn0) in execute()
-        self._Ptmp = np.zeros((self.subdomain.nx*self.subdomain.ny), dtype=np.float64)
+        # P-wave Wavefield at t-1, t, and t+1, stored in float32 (half the
+        # memory traffic of the time loop).
+        n = self.subdomain.nx*self.subdomain.ny
+        self.Pn0 = np.zeros(n, dtype=np.float32)
+        self.Pn1 = np.zeros(n, dtype=np.float32)
+        self.Pn2 = np.zeros(n, dtype=np.float32)
+        # float64 mirrors of the three wavefields, rotated together with them by
+        # update_past_wavefield and refreshed by execute(). The operators are
+        # float64, so every sparse matvec of the time loop would otherwise
+        # allocate a float64 upcast of the float32 field (two per step); with
+        # the mirrors the upcast happens once per step, into a buffer, and the
+        # matvec kernels read the f64 array directly. The upcast is exact, so
+        # the time loop is bit-identical.
+        self._cP0 = np.zeros(n, dtype=np.float64)
+        self._cP1 = np.zeros(n, dtype=np.float64)
+        self._cP2 = np.zeros(n, dtype=np.float64)
+        # Reusable buffers of the time step: the fused mass-matvec combination
+        # (2*Pn1 - Pn0), the right-hand side, and the two matvec outputs.
+        self._Ptmp = np.zeros(n, dtype=np.float64)
+        self._rhs = np.zeros(n, dtype=np.float64)
+        self._Tk = np.zeros(n, dtype=np.float64)
+        self._Td = np.zeros(n, dtype=np.float64)
 
         if self.solver_type.lower() == "inversion" or self.solver_type.lower() == "fwi":
             # Adjoint wavefield
-            self.Padj = np.zeros((self.subdomain.nx*self.subdomain.ny), dtype=np.float32)
+            self.Padj = np.zeros(n, dtype=np.float32)
             # Gradient
             self.grad = np.zeros((self.subdomain.Ix*self.subdomain.Iy), dtype=np.float64)
 
@@ -451,6 +467,7 @@ class AcousticSolver2D:
             self.S = build_damping_sem(self.subdomain, 1/model)
             self.M = build_mass_acoustic_sem(self.subdomain, 1/(model**2))
             self.Mdiag = diagonal_or_none(self.M)
+            self._bind_operator_arrays()
 
         else:
             print("Bad call to precompute_sem_matrices? Initialize solver first")
@@ -466,9 +483,37 @@ class AcousticSolver2D:
         if self.first_init:
 
             self.R = build_stiffness_acoustic_sem(self.subdomain)
+            self._bind_operator_arrays()
 
             if self.solver_type.lower() == "inversion" or self.solver_type.lower() == "fwi":
                 self.Mterm = build_local_mass_term_sem(self.subdomain)
+
+
+    def _bind_operator_arrays(self):
+        """Expose the CSR arrays of R and the CSC arrays of S for the numba
+        matvec kernels of the time step (sem.kernels.csr_matvec / csc_matvec).
+
+        The kernels take the three raw arrays rather than the sparse matrix so
+        they can write into a preallocated output; rebinding is a handful of
+        attribute reads and is re-done whenever S or R is rebuilt.
+        """
+        S = self.S
+        self._S_indptr = np.ascontiguousarray(S.indptr)
+        self._S_indices = np.ascontiguousarray(S.indices)
+        self._S_data = np.ascontiguousarray(S.data)
+        M = getattr(self, "M", None)
+        if M is not None:
+            # M is assembled CSC; its matvec kernel reproduces scipy's
+            # csc_matvec accumulation order, so routing it through the kernel
+            # only removes the per-call output allocation.
+            self._M_indptr = np.ascontiguousarray(M.indptr)
+            self._M_indices = np.ascontiguousarray(M.indices)
+            self._M_data = np.ascontiguousarray(M.data)
+        R = getattr(self, "R", None)
+        if R is not None:
+            self._R_indptr = np.ascontiguousarray(R.indptr)
+            self._R_indices = np.ascontiguousarray(R.indices)
+            self._R_data = np.ascontiguousarray(R.data)
 
 
     def execute(self, timesample=0, dirflag="forward", comm=None):
@@ -503,25 +548,44 @@ class AcousticSolver2D:
         # building the sparse combinations (2M - dt^2 R) and (M - dt/2 S)
         # at every time step (each is a sparse-sparse addition with O(nnz)
         # work plus allocation). Same terms, matvec order.
+        #
+        # Every term is written into a preallocated buffer, and the sparse
+        # products go through the numba kernels of sem.kernels, which read the
+        # float64 mirrors of the wavefields and write into `out`. The previous
+        # form allocated a fresh float64 array per term and per matvec -- nine
+        # per time step, two of them a float64 upcast of a float32 field. The
+        # kernels reproduce scipy's accumulation order, so the step stays
+        # bit-identical to M*(2*Pn1-Pn0) - dt2*(R@Pn1) + 0.5*dt*(S@Pn0) + dt2*F.
         dt2 = self.dt**2
         # Fused mass-matvec: M @ (2*Pn1 - Pn0) replaces
         # 2*(M @ Pn1) - (M @ Pn0): one sparse matvec fewer per step.
-        # Profiling (cProfile, 1000 cycles) shows the mass matvecs
-        # dominate the step cost, so this is the main arithmetic
-        # saving; the fp64 combination order is preserved.
-        self._Ptmp[:] = 2.0 * self.Pn1
-        self._Ptmp -= self.Pn0
-        rhs = self.Mdiag * self._Ptmp if self.Mdiag is not None else self.M @ self._Ptmp
-        rhs -= dt2 * (self.R @ self.Pn1)
-        rhs += 0.5 * self.dt * (self.S @ self.Pn0)
-        rhs += dt2 * self.F
+        np.multiply(self._cP1, 2.0, out=self._Ptmp)
+        self._Ptmp -= self._cP0
+        rhs = self._rhs
+        if self.Mdiag is not None:
+            np.multiply(self.Mdiag, self._Ptmp, out=rhs)
+        else:
+            csc_matvec(self._M_indptr, self._M_indices, self._M_data, self._Ptmp, rhs)
+        csr_matvec(self._R_indptr, self._R_indices, self._R_data, self._cP1, self._Tk)
+        self._Tk *= dt2
+        rhs -= self._Tk
+        csc_matvec(self._S_indptr, self._S_indices, self._S_data, self._cP0, self._Td)
+        self._Td *= 0.5 * self.dt
+        rhs += self._Td
+        # dt2*F into the buffer the stiffness term has already released.
+        np.multiply(self.F, dt2, out=self._Tk)
+        rhs += self._Tk
         self.Pn2[:] = self.solve(rhs)
         if self.freesurface:
             # Apply free surface condition if needed
             self.Pn2[self.subdomain.upper_nodes] = 0.0
         # Apply taper to the wavefield
         #self.Pn2[:] *= self.Taper[:]
-        self.Pn2[:] = self.mpi.synchronize(self.Pn2, self.subdomain)
+        # synchronize() updates the ghost nodes of the array it is handed in
+        # place and returns that same array, so no copy back is needed.
+        self.mpi.synchronize(self.Pn2, self.subdomain)
+        # Refresh the float64 mirror the next step's matvecs read.
+        np.copyto(self._cP2, self.Pn2)
 
 
     def finalize(self):
@@ -960,6 +1024,11 @@ class AcousticSolver2D:
         self.Pn0[:] = 0.0
         self.Pn1[:] = 0.0
         self.Pn2[:] = 0.0
+        # The float64 mirrors must be cleared with the wavefields they mirror:
+        # update_past_wavefield only rotates the triples.
+        self._cP0[:] = 0.0
+        self._cP1[:] = 0.0
+        self._cP2[:] = 0.0
 
         # The source term F is NOT owned by update_forward_source_term: that
         # method zeroes only the CURRENT shot's SrcNodes before injecting,
@@ -996,10 +1065,19 @@ class AcousticSolver2D:
             The wavefield at the current time step.
         Pn2 : numpy.ndarray
             The wavefield at the next time step.
+
+        Notes
+        -----
+        The three buffers are ROTATED rather than copied: Pn2 is fully rewritten
+        by execute() before it is read again, so the old Pn0 buffer can take its
+        place. This replaces two full-grid copies per time step (Pn0 <- Pn1 and
+        Pn1 <- Pn2) by three pointer swaps. The float64 mirrors are rotated with
+        them, which keeps them aligned with Pn0/Pn1: _cP2 is refreshed from Pn2
+        at the end of execute(), and after the rotation it becomes _cP1.
         """
 
-        self.Pn0[:] = self.Pn1[:]
-        self.Pn1[:] = self.Pn2[:]
+        self.Pn0, self.Pn1, self.Pn2 = self.Pn1, self.Pn2, self.Pn0
+        self._cP0, self._cP1, self._cP2 = self._cP1, self._cP2, self._cP0
 
 
     def update_pressure_at_receivers(self, timesample=0, flag="forward"):
@@ -1024,15 +1102,40 @@ class AcousticSolver2D:
             raise ValueError("flag must be 'forward' or 'backward'")
 
         if flag.lower() == "forward":
-            for receiver_index in range(len(self.RcvNodes)):
-                if self.RcvNodes[receiver_index] is not None:
-                    self.PAtRecvs[timesample, receiver_index] = np.dot(self.Pn2[self.RcvNodes[receiver_index]],self.RcvNodalWeights[receiver_index])
+            self.PAtRecvs[timesample, :] = self._nodal_samples(self.Pn2, self._rcv_pointers())
         elif flag.lower() == "backward":
-            for receiver_index in range(len(self.SrcNodes)):
-                if self.SrcNodes[receiver_index] is not None:
-                    self.PAtRecvs[timesample, receiver_index] = np.dot(self.Pn2[self.SrcNodes[receiver_index]],self.SrcNodalWeights[receiver_index])
+            self.PAtRecvs[timesample, :] = self._nodal_samples(self.Pn2, self._src_pointers())
         else:
             raise ValueError("flag must be 'forward' or 'backward'")
+
+    def _rcv_pointers(self):
+        cached = getattr(self, "_rcv_ptr", None)
+        if cached is None or cached[2] is not self.RcvNodes:
+            cached = self._rcv_ptr = (np.ascontiguousarray(self.RcvNodes),
+                                      np.ascontiguousarray(self.RcvNodalWeights),
+                                      self.RcvNodes)
+        return cached
+
+    def _src_pointers(self):
+        cached = getattr(self, "_src_ptr", None)
+        if cached is None or cached[2] is not self.SrcNodes:
+            cached = self._src_ptr = (np.ascontiguousarray(self.SrcNodes),
+                                      np.ascontiguousarray(self.SrcNodalWeights),
+                                      self.SrcNodes)
+        return cached
+
+    @staticmethod
+    def _nodal_samples(field, pointers):
+        """Samples of ``field`` at every node set, weighted by its nodal weights.
+
+        Equivalent to one ``np.dot`` per receiver over its (K+1)^2 nodes, but
+        evaluated for all receivers at once: the per-call Python overhead of
+        hundreds of length-9 dots per recorded sample dominated the seismogram
+        extraction. The summation order may differ from ``np.dot``: samples
+        agree to rounding (~1e-16 relative), not bit for bit.
+        """
+        nodes, weights, _ = pointers
+        return np.einsum("ij,ij->i", field[nodes], weights)
 
 
     def save_snapshot(self, shot_id, cycle, comm, directory="ForwardWavefields"):
@@ -1194,7 +1297,10 @@ class AcousticSolver2D:
 
         self.Padj = self.pop_snapshot(shot_id, cycle)
 
-        self.grad[:] = compute_gradient(self.grad, self.Pn2, self.Pn1, self.Pn0, self.dt, self.Mterm, self.Padj, self.subdomain.Ix, self.subdomain.Iy, self.K)
+        # compute_gradient (numba) accumulates into `grad` in place; assigning
+        # its return value back over self.grad would add a full pass over the
+        # gradient array per recorded wavefield snapshot.
+        compute_gradient(self.grad, self.Pn2, self.Pn1, self.Pn0, self.dt, self.Mterm, self.Padj, self.subdomain.Ix, self.subdomain.Iy, self.K)
 
 
     def gather_gradient(self, comm):

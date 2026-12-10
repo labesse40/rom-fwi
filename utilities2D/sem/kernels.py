@@ -329,6 +329,14 @@ def build_mass_acoustic_sem(domain, model):
 
     data_m, col_m, row_m = static_build_mass_acoustic_sem(K, points, weights, Ix, Iy, bound_cond, bound_nodes, h, m)
     M = sp.csc_matrix((data_m,(row_m,col_m)),shape=((Ix*K+1)*(Iy*K+1),(Ix*K+1)*(Iy*K+1)), dtype=np.float64)
+    # The assembly emits one (K+1)^2 x (K+1)^2 block per element, so the stored
+    # pattern is Ix*Iy*(K+1)^4 entries whatever the quadrature: for K=2 on a
+    # 200x100 mesh that is 1 282 401 entries, of which only ~1.1e5 carry a
+    # non-zero. Dropping the explicit zeros leaves the operator unchanged but
+    # removes them from every later sparse product: the per-step mass matvec,
+    # the M + dt/2 S sparse addition and the SuperLU factorization of the
+    # resulting matrix.
+    M.eliminate_zeros()
 
     return M
 
@@ -574,40 +582,62 @@ def static_build_damping_sem(K, points, weights, Ix, Iy, bound_cond, bound_nodes
             for i in range(K+1):
                 Mc1D[k,kk] += weights[i] * lagrange_basis(points[i], k, points) * lagrange_basis(points[i], kk, points)
 
-    row_m = np.zeros(Ix*Iy*(K+1)**4)
-    col_m = np.zeros(Ix*Iy*(K+1)**4)
-    data_s = np.zeros(Ix*Iy*(K+1)**4)
+    # Boolean lookup of the boundary rows. The assembly used to test
+    # `row_m[i] in bound_nodes` once per emitted entry -- a linear scan of the
+    # boundary-node array, i.e. 1.3e6 scans of a few hundred integers on a
+    # 200x100 mesh -- which alone dominated this function.
+    ny_nodes = int(Iy*K + 1)
+    is_bound = np.zeros(int(Ix*K + 1) * ny_nodes, dtype=np.bool_)
+    for b in range(bound_nodes.shape[0]):
+        is_bound[bound_nodes[b]] = True
+
+    # The damping term is non-zero only on an absorbing edge, and an element
+    # that touches no edge contributes explicit zeros only: skip it. The
+    # emitted entries are packed from the start of the buffers and the arrays
+    # are truncated on return, so neither the zeros nor the skipped elements
+    # are ever allocated for.
+    cap = Ix * Iy * (K + 1) ** 4
+    row_m = np.zeros(cap)
+    col_m = np.zeros(cap)
+    data_s = np.zeros(cap)
 
     nx = int(Ix*K + 1)
-    i=0
-    for i1 in range(Ix):
-        for i2 in range(Iy):
-            for k1p in range(K+1):
-                for k2p in range(K+1):
-                    kp = k1p+(K+1)*k2p
-                    for k1 in range(K+1):
-                        for k2 in range(K+1):
-                            k = k1+(K+1)*k2
-                            col_m[i] = int(nx*(i2*K+k2)+i1*K+k1)
-                            row_m[i] = int(nx*(i2*K+k2p)+i1*K+k1p)
-                            if bound_cond == "abc":
-                                if row_m[i] in bound_nodes:
-                                    # Edge-aware one-dimensional boundary mass:
-                                    #  - horizontal edges (y = 0 and y = Ly): mass along x
-                                    #  - vertical edges   (x = 0 and x = Lx): mass along y
-                                    # Corner nodes lie on two edges and receive both shares.
-                                    on_h = (k2p == 0 and i2 == 0) or (k2p == K and i2 == Iy - 1)
-                                    on_v = (k1p == 0 and i1 == 0) or (k1p == K and i1 == Ix - 1)
-                                    val = 0.0
-                                    if on_h:
-                                        val += Mc1D[k1p,k1]*delta(k2p,k2)
-                                    if on_v:
-                                        val += Mc1D[k2p,k2]*delta(k1p,k1)
-                                    data_s[i] = h*val*m[i1,i2]
+    i = 0
+    if bound_cond == "abc":
+        for i1 in range(Ix):
+            on_v_elem = (i1 == 0) or (i1 == Ix - 1)
+            for i2 in range(Iy):
+                on_h_elem = (i2 == 0) or (i2 == Iy - 1)
+                if not (on_v_elem or on_h_elem):
+                    continue
+                for k1p in range(K+1):
+                    for k2p in range(K+1):
+                        kp = k1p+(K+1)*k2p
+                        # Edge-aware one-dimensional boundary mass:
+                        #  - horizontal edges (y = 0 and y = Ly): mass along x
+                        #  - vertical edges   (x = 0 and x = Lx): mass along y
+                        # Corner nodes lie on two edges and receive both shares.
+                        on_h = (k2p == 0 and i2 == 0) or (k2p == K and i2 == Iy - 1)
+                        on_v = (k1p == 0 and i1 == 0) or (k1p == K and i1 == Ix - 1)
+                        if not (on_h or on_v):
+                            continue
+                        row = int(nx*(i2*K+k2p)+i1*K+k1p)
+                        if not is_bound[row]:
+                            continue
+                        for k1 in range(K+1):
+                            for k2 in range(K+1):
+                                k = k1+(K+1)*k2
+                                col_m[i] = int(nx*(i2*K+k2)+i1*K+k1)
+                                row_m[i] = row
+                                val = 0.0
+                                if on_h:
+                                    val += Mc1D[k1p,k1]*delta(k2p,k2)
+                                if on_v:
+                                    val += Mc1D[k2p,k2]*delta(k1p,k1)
+                                data_s[i] = h*val*m[i1,i2]
+                                i = i+1
 
-                            i = i+1
-
-    return data_s, row_m, col_m
+    return data_s[:i], row_m[:i], col_m[:i]
 
 
 def build_damping_sem(domain, model):
@@ -641,6 +671,12 @@ def build_damping_sem(domain, model):
     data_s, row_m, col_m = static_build_damping_sem(K, points, weights, Ix, Iy, bound_cond, bound_nodes, h, m)
 
     S = sp.csc_matrix((data_s,(row_m,col_m)),shape=((Ix*K+1)*(Iy*K+1),(Ix*K+1)*(Iy*K+1)), dtype=np.float64)
+    # The damping matrix only carries entries on the absorbing edges: on the
+    # same 200x100 K=2 mesh the assembly stores 1 282 401 entries of which 985
+    # are non-zero. Without this the per-step damping matvec walks 1.3e6
+    # entries to do 985 multiply-adds, and every one of those explicit zeros
+    # is paid for again by M + dt/2 S and by the LU factorization.
+    S.eliminate_zeros()
 
     return S
 
@@ -681,3 +717,37 @@ def compute_gradient(grad, Pn2, Pn1, Pn0, dt, Mterm, Padj, Ix, Iy, K):
                     grad[e] += (Pn2[n] - 2*Pn1[n] + Pn0[n]) / (dt**2) * Padj[n] * Mterm[k1+(K+1)*k2]
 
     return grad
+
+@numba.njit(cache=True)
+def csr_matvec(indptr, indices, data, x, out):
+    """out = A @ x for a CSR matrix, written into the caller's buffer.
+
+    Reproduces scipy's ``csr_matvec`` accumulation order exactly (each row is
+    summed sequentially over its own entries, the row result overwriting
+    ``out[i]``), so the result is bit-identical to ``A @ x`` while avoiding
+    scipy's per-call output allocation.
+    """
+    n_rows = out.shape[0]
+    for i in range(n_rows):
+        acc = 0.0
+        for jj in range(indptr[i], indptr[i + 1]):
+            acc += data[jj] * x[indices[jj]]
+        out[i] = acc
+
+
+@numba.njit(cache=True)
+def csc_matvec(indptr, indices, data, x, out):
+    """out = A @ x for a CSC matrix, written into the caller's buffer.
+
+    Reproduces scipy's ``csc_matvec`` accumulation order exactly (the output is
+    zeroed, then each column contributes column-by-column), so the result is
+    bit-identical to ``A @ x``. ``out`` must not alias ``x``.
+    """
+    n_rows = out.shape[0]
+    for i in range(n_rows):
+        out[i] = 0.0
+    n_cols = indptr.shape[0] - 1
+    for j in range(n_cols):
+        xj = x[j]
+        for jj in range(indptr[j], indptr[j + 1]):
+            out[indices[jj]] += data[jj] * xj

@@ -1,5 +1,7 @@
 from mpi4py import MPI
 
+import numpy as np
+
 
 class MpiDecomposition:
 
@@ -73,87 +75,81 @@ class MpiDecomposition:
         return neighbors, ghost_layers_left_right, ghost_layers_up_down
 
 
+    # (send tag, receive tag) per direction. Matched with the opposite
+    # direction on the peer (left sends 0 and receives 1, right the other way
+    # round; corners are paired the same way).
+    TAGS = {
+        'left': (0, 1), 'right': (1, 0),
+        'up': (2, 3), 'down': (3, 2),
+        'up-left': (4, 5), 'down-right': (5, 4),
+        'up-right': (6, 7), 'down-left': (7, 6),
+    }
+
+    def _sync_state(self, grid, subdomain):
+        """Contiguous send/receive buffers and index arrays of one node exchange.
+
+        Built once per (dtype, ghost layout) and reused for every time step. The
+        previous implementation sent ``grid[index_array]`` as a pickled ndarray,
+        i.e. one serialisation per direction per step, and had to keep every
+        request alive until it completed because the pickled payload owned the
+        buffer; typed contiguous buffers have no such lifetime and let all eight
+        exchanges be posted before any of them is waited on.
+        """
+        dtype = np.dtype(grid.dtype)
+        state = getattr(subdomain, "_mpi_sync_cache", None)
+        if state is None:
+            state = subdomain._mpi_sync_cache = {}
+        cached = state.get(dtype.str)
+        if cached is not None:
+            return cached
+
+        mpi_type = {np.dtype(np.float32).str: MPI.FLOAT,
+                    np.dtype(np.float64).str: MPI.DOUBLE}.get(dtype.str)
+        if mpi_type is None:
+            raise TypeError(f"synchronize: unsupported wavefield dtype {dtype}")
+
+        buffers = {}
+        for direction in self.TAGS:
+            send_idx = np.ascontiguousarray(subdomain.send_nodes[direction], dtype=np.intp)
+            ghost_idx = np.ascontiguousarray(subdomain.ghost_nodes[direction], dtype=np.intp)
+            buffers[direction] = (send_idx, ghost_idx,
+                                  np.empty(send_idx.size, dtype=dtype),
+                                  np.empty(ghost_idx.size, dtype=dtype))
+        cached = (mpi_type, buffers)
+        state[dtype.str] = cached
+        return cached
+
     def synchronize(self, grid, subdomain):
+        """Exchange the ghost nodes of ``grid`` with the neighbours, in place.
+
+        Returns the same array (the ghost entries have been overwritten), so a
+        caller holding a reference needs no copy back.
+        """
+        # One rank holds the whole domain: no neighbour, nothing to exchange,
+        # and the previous form paid a collective Barrier per time step for it.
+        if self.size == 1:
+            return grid
+
         comm = self.comm
         neighbors = self.neighbors
-        # Temporary buffers are used to send and receive
+        mpi_type, buffers = self._sync_state(grid, subdomain)
 
-        gn_l = subdomain.ghost_nodes['left']
-        gn_r = subdomain.ghost_nodes['right']
-        gn_u = subdomain.ghost_nodes['up']
-        gn_d = subdomain.ghost_nodes['down']
-        gn_ul = subdomain.ghost_nodes['up-left']
-        gn_ur = subdomain.ghost_nodes['up-right']
-        gn_dl = subdomain.ghost_nodes['down-left']
-        gn_dr = subdomain.ghost_nodes['down-right']
-
-        send_l = subdomain.send_nodes['left']
-        send_r = subdomain.send_nodes['right']
-        send_u = subdomain.send_nodes['up']
-        send_d = subdomain.send_nodes['down']
-        send_ul = subdomain.send_nodes['up-left']
-        send_ur = subdomain.send_nodes['up-right']
-        send_dl = subdomain.send_nodes['down-left']
-        send_dr = subdomain.send_nodes['down-right']
-
-        # Keep every send request alive until it completes: the pickled
-        # payload is owned by the request, so dropping it lets the
-        # buffer be freed before the peer's
-        # rendezvous copy-out -- the receiver then reads freed memory and
-        # raises UnpicklingError (observed at scale on libfabric/p4 nodes;
-        # masked at small rank counts and on other fabrics).
-        send_reqs = []
+        requests = []
+        pending = []
         for direction, neighbor in neighbors.items():
-            if neighbor != MPI.PROC_NULL:
-                if direction == 'left':
-                    send = grid[send_l]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=0))
-                    req = comm.irecv(source=neighbor, tag=1)
-                    grid[gn_l] = req.wait()
-
-                elif direction == 'right':
-                    send = grid[send_r]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=1))
-                    req = comm.irecv(source=neighbor, tag=0)
-                    grid[gn_r] = req.wait()
-
-                elif direction == 'up':
-                    send = grid[send_u]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=2))
-                    req = comm.irecv(source=neighbor, tag=3)
-                    grid[gn_u] = req.wait()
-
-                elif direction == 'down':
-                    send = grid[send_d]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=3))
-                    req = comm.irecv(source=neighbor, tag=2)
-                    grid[gn_d] = req.wait()
-
-                elif direction == 'up-left':
-                    send = grid[send_ul]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=4))
-                    req = comm.irecv(source=neighbor, tag=5)
-                    grid[gn_ul] = req.wait()
-
-                elif direction == 'up-right':
-                    send = grid[send_ur]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=6))
-                    req = comm.irecv(source=neighbor, tag=7)
-                    grid[gn_ur] = req.wait()
-
-                elif direction == 'down-left':
-                    send = grid[send_dl]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=7))
-                    req = comm.irecv(source=neighbor, tag=6)
-                    grid[gn_dl] = req.wait()
-
-                elif direction == 'down-right':
-                    send = grid[send_dr]
-                    send_reqs.append(comm.isend(send, dest=neighbor, tag=5))
-                    req = comm.irecv(source=neighbor, tag=4)
-                    grid[gn_dr] = req.wait()
-
-        MPI.Request.waitall(send_reqs)
-        comm.Barrier()
+            if neighbor == MPI.PROC_NULL:
+                continue
+            send_idx, ghost_idx, send_buf, recv_buf = buffers[direction]
+            send_tag, recv_tag = self.TAGS[direction]
+            np.take(grid, send_idx, out=send_buf)
+            requests.append(comm.Isend([send_buf, mpi_type], dest=neighbor, tag=send_tag))
+            requests.append(comm.Irecv([recv_buf, mpi_type], source=neighbor, tag=recv_tag))
+            pending.append((ghost_idx, recv_buf))
+        # Typed buffers stay valid until the exchange completes, so every
+        # neighbour can be served concurrently and no Barrier is needed:
+        # Waitall already guarantees that each send has been consumed.
+        MPI.Request.Waitall(requests)
+        for ghost_idx, recv_buf in pending:
+            grid[ghost_idx] = recv_buf
 
         return grid
