@@ -612,7 +612,6 @@ def static_build_damping_sem(K, points, weights, Ix, Iy, bound_cond, bound_nodes
                     continue
                 for k1p in range(K+1):
                     for k2p in range(K+1):
-                        kp = k1p+(K+1)*k2p
                         # Edge-aware one-dimensional boundary mass:
                         #  - horizontal edges (y = 0 and y = Ly): mass along x
                         #  - vertical edges   (x = 0 and x = Lx): mass along y

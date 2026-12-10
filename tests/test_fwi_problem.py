@@ -71,3 +71,31 @@ def test_reduced_cost_tracks_full_order_cost(case, monkeypatch):
         j_rom = problem.cost_rom(x, alpha=alpha)
         j_full = problem.cost_full(np.clip(x + alpha * d, problem.low, problem.high))
         assert j_rom == pytest.approx(j_full, rel=0.05)
+
+
+def test_direction_mask_weights_the_descent_direction(case, monkeypatch):
+    root, base, _ = case
+    problem = _problem(case, "classic", monkeypatch)
+    _, dir_plain = problem.gradient(problem.model)
+    mask = np.zeros((NZ, NX))
+    mask[:, NX // 2:] = 0.5
+    with h5py.File(root / "mask.h5", "w") as f:
+        f["mask"] = mask
+    cfg = complete_config(dict(base, model={"file": str(root / "start.h5")},
+                               inversion={"method": "classic", "velocity_bounds": [1000.0, 4000.0],
+                                          "direction_mask": str(root / "mask.h5")}))
+    masked, _ = build_problem(cfg)
+    _, dir_masked = masked.gradient(masked.model)
+    assert np.array_equal(dir_masked, dir_plain * mask.ravel())
+
+
+def test_depth_mute_uses_the_global_mesh():
+    """The descent direction is global: the mute must not depend on the
+    rank's subdomain (here a 2x2 decomposition of a 100 x 50 mesh)."""
+    from types import SimpleNamespace
+    from utilities2D.fwi import FWIProblem
+    sub = SimpleNamespace(Ix=51, Iy=26, Ly=260.0, Ixg=100, Iyg=50)
+    solver = SimpleNamespace(subdomain=sub, L=[1000.0, 500.0], set_model_parametrization=lambda p: None)
+    problem = FWIProblem(solver, [], np.ones(5000), ".", min_depth=30.0, comm=__import__("mpi4py").MPI.COMM_SELF)
+    d = problem._direction_from_gradient(np.ones(5000)).reshape(50, 100)
+    assert not d[:3].any() and d[3:].all()  # 10 m cells: the three rows above 30 m

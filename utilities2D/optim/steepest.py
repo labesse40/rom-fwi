@@ -121,8 +121,9 @@ class SteepestDescentOptimizer(Minimizer2D):
             else:
                 d = np.zeros_like(d)  # Set d to zero if all elements are zero
 
-            with open("fullCostFunction.txt", "a") as f:
-                f.write(f"{iter} \t {str(J)}\n")
+            if self.mpi_rank == 0:
+                with open("fullCostFunction.txt", "a") as f:
+                    f.write(f"{iter} \t {str(J)}\n")
 
             print(f"\nFWI iter {iter} - Full cost function : {J}\n", flush=True)
 

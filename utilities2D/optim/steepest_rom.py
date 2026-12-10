@@ -358,8 +358,9 @@ class SteepestDescentOptimizerROM(Minimizer2D):
                 # this line search -- fall back to full order.
                 classicprod = True
 
-            with open("fullCostFunction.txt", "a") as f:
-                f.write(f"{iter} \t {str(J)}\n")
+            if self.mpi_rank == 0:
+                with open("fullCostFunction.txt", "a") as f:
+                    f.write(f"{iter} \t {str(J)}\n")
 
             iter_mode = "classicprod" if classicprod else basis_mode
             print(f"\nFWI iter {iter} - mode {iter_mode} - gamma {gamma} - Full cost function : {J}\n", flush=True)

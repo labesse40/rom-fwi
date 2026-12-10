@@ -69,6 +69,10 @@ class FWIProblem:
         "all"); the current band is :attr:`band`.
     min_depth : float
         The descent direction is zeroed above this depth.
+    direction_mask : numpy.ndarray, optional
+        Weight applied to the descent direction, one value per cell (e.g. 0
+        near sources and receivers that are not at the surface, tapering to
+        1 away from them); complements ``min_depth``.
     export_traces, export_residuals : bool
         Export the simulated traces / residuals as SEG-Y.
     trace_directory : str
@@ -86,7 +90,7 @@ class FWIProblem:
     """
 
     def __init__(self, solver, shots, model, data_directory, data_pattern="seismoTrace_shot;5;.sgy",
-                 parametrization="c", bounds=(None, None), bands=("all",), min_depth=0.0,
+                 parametrization="c", bounds=(None, None), bands=("all",), min_depth=0.0, direction_mask=None,
                  export_traces=False, export_residuals=False, trace_directory="seismicTraces",
                  snapshot_samples_per_period=0.0, debug=False, comm=None):
         self.solver = solver
@@ -99,6 +103,9 @@ class FWIProblem:
         self.bands = list(bands)
         self.band = 0
         self.min_depth = min_depth
+        self.direction_mask = None if direction_mask is None else np.asarray(direction_mask, dtype=np.float64)
+        if self.direction_mask is not None and self.direction_mask.shape != self.model.shape:
+            raise ValueError(f"direction_mask has {self.direction_mask.size} values, the model has {self.model.size}")
         self.export_traces = export_traces
         self.export_residuals = export_residuals
         self.trace_directory = trace_directory
@@ -170,11 +177,19 @@ class FWIProblem:
                 f.write(f"{J}\n")
 
     def _direction_from_gradient(self, grad_j):
-        """Descent direction: the gradient zeroed above ``min_depth``."""
+        """Descent direction: the gradient zeroed above ``min_depth`` and
+        weighted by ``direction_mask``."""
         sub = self.solver.subdomain
-        zind = np.arange(0, int(self.min_depth / (sub.Ly / (sub.Iy - 1))) * sub.Ix, dtype=int)
+        L = self.solver.L
+        ly = float(L[-1]) if isinstance(L, (list, tuple)) else float(L)
+        # The gradient is global (one value per cell of the whole mesh, row by
+        # row from the surface): use the global mesh, not the rank's subdomain.
+        # Cells lying entirely above min_depth are zeroed.
+        n_rows = min(int(np.floor(self.min_depth / (ly / sub.Iyg) + 1e-9)), sub.Iyg)
         dir_j = np.copy(grad_j)
-        dir_j[zind] = 0.0
+        dir_j[:n_rows * sub.Ixg] = 0.0
+        if self.direction_mask is not None:
+            dir_j *= self.direction_mask
         return dir_j
 
     # ------------------------------------------------------------------
@@ -368,8 +383,8 @@ class FWIProblem:
         """Gradient at ``x`` (classic FWI).
 
         Returns ``(grad_j, dir_j)``, or ``(grad_j, dir_j, J)`` with the misfit at
-        ``x`` when ``compute_full_cf`` is set; ``dir_j`` is the gradient zeroed
-        above ``min_depth``.
+        ``x`` when ``compute_full_cf`` is set; ``dir_j`` is the descent direction
+        (gradient muted above ``min_depth`` and weighted by ``direction_mask``).
         """
         self.model[:] = x[:]
         self._set_model(x)

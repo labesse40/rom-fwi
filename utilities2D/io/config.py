@@ -42,6 +42,7 @@ every key that is omitted. See ``examples/`` for complete files.
     velocity_bounds = [1500.0, 3000.0]
     bands = [5.0, 8.0]     # upper frequency of each band, or ["all"]
     min_depth = 30.0       # the update is zeroed above this depth (m)
+    # direction_mask = "mask.hdf5"  # optional weight of the update (dataset "mask")
 
     [optimizer]            # options of the optimizer (see utilities2D.optim)
     maxiter = 10
@@ -67,7 +68,7 @@ DEFAULTS = {
     "output": {"traces": False, "residuals": False, "trace_directory": "seismicTraces"},
     "taper": {"enabled": False, "width": 0.1, "factor": 1.0, "in_upper": False, "export": False},
     "inversion": {"method": "rom", "parametrization": "1/c2", "velocity_bounds": [500.0, 8500.0],
-                  "bands": ["all"], "min_depth": 0.0, "snapshot_samples_per_period": 0.0, "debug": False},
+                  "bands": ["all"], "min_depth": 0.0, "direction_mask": None, "snapshot_samples_per_period": 0.0, "debug": False},
     "optimizer": {},
     "rom": {"epsilon": 0.01, "buffer_size": 100, "tangent_snapshots_per_period": 10.0, "dyadic_cadence": False,
             "rom_ranks": 0, "rom_slice_kb": 256.0, "basis_directory": "phi"},
@@ -77,7 +78,7 @@ REQUIRED = {"mesh": ("lx", "ly", "nx", "ny"), "time": ("t_max", "dt"), "source":
 OPEN_SECTIONS = ("optimizer",)
 # Input paths, resolved relative to the configuration file that sets them
 # (outputs are written relative to the working directory).
-INPUT_PATHS = (("model", "file"), ("data", "directory"))
+INPUT_PATHS = (("model", "file"), ("data", "directory"), ("inversion", "direction_mask"))
 
 
 def load_config(*paths):
@@ -87,8 +88,8 @@ def load_config(*paths):
     overrides the keys of an earlier one), so that a case can be described
     as a shared file plus a few specific keys. Unknown sections or keys
     raise a ValueError (a misspelled key would otherwise silently fall back
-    to its default). The input paths ([model] file, [data] directory) are
-    relative to the file that sets them."""
+    to its default). The input paths ([model] file, [data] directory,
+    [inversion] direction_mask) are relative to the file that sets them."""
     user = {}
     for path in paths:
         with open(path, "rb") as f:

@@ -43,8 +43,13 @@ def build_problem(cfg, comm=MPI.COMM_WORLD, restart=None):
     solver.initialize(rank, comm, to_velocity(x0, param))
     solver.init_fields()
 
+    mask = None
+    if inv["direction_mask"] is not None:
+        mask = read_model(inv["direction_mask"], "mask", n_cells, comm)
+
     problem = FWIProblem(solver, build_acquisition(cfg).shots, x0, cfg["data"]["directory"], cfg["data"]["pattern"],
                          parametrization=param, bounds=(low, high), bands=inv["bands"], min_depth=inv["min_depth"],
+                         direction_mask=mask,
                          export_traces=cfg["output"]["traces"], export_residuals=cfg["output"]["residuals"],
                          trace_directory=cfg["output"]["trace_directory"],
                          snapshot_samples_per_period=inv["snapshot_samples_per_period"], debug=inv["debug"], comm=comm)

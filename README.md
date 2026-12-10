@@ -75,9 +75,9 @@ Every committed model is written as `velocityModel<n>.hdf5` (dataset
 ## Configuration
 
 The applications read one or several TOML files, merged in order (a shared
-file plus a case file). The input paths (`[model] file`, `[data] directory`)
-are relative to the file that sets them; outputs go to the working
-directory. Unknown sections or keys are rejected.
+file plus a case file). The input paths (`[model] file`, `[data] directory`,
+`[inversion] direction_mask`) are relative to the file that sets them; outputs
+go to the working directory. Unknown sections or keys are rejected.
 
 | section | keys (default) |
 |---|---|
@@ -89,7 +89,7 @@ directory. Unknown sections or keys are rejected.
 | `[data]` | `directory` ("observed"), `pattern` ("seismoTrace_shot;5;.sgy" → `seismoTrace_shot00001.sgy`) |
 | `[output]` | `traces`, `residuals` (false: export as SEG-Y), `trace_directory` |
 | `[taper]` | `enabled` (false), `width` (0.1), `factor` (1.0), `in_upper` (false), `export` (false) |
-| `[inversion]` | `method` ("classic" or "rom"), `parametrization` ("c", "1/c", "1/c2"), `velocity_bounds`, `bands` (["all"]), `min_depth` (0: no update above), `snapshot_samples_per_period` (0: every `dt_wavefield`), `debug` |
+| `[inversion]` | `method` ("classic" or "rom"), `parametrization` ("c", "1/c", "1/c2"), `velocity_bounds`, `bands` (["all"]), `min_depth` (0: no update above), `direction_mask` (HDF5, dataset `mask`: weight of the update per cell, e.g. around wells), `snapshot_samples_per_period` (0: every `dt_wavefield`), `debug` |
 | `[optimizer]` | options of the optimizer, see below |
 | `[rom]` | `epsilon` (0.01, Gram-Schmidt threshold), `buffer_size` (100), `tangent_snapshots_per_period` (10), `dyadic_cadence` (false), `rom_ranks` (0: automatic), `rom_slice_kb` (256), `basis_directory` ("phi") |
 

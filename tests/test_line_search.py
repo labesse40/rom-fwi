@@ -721,7 +721,7 @@ class TestCurvatureCorrection:
             _quartic_cost, _quartic_grad, cliff=1.316)
         opts = dict(_ROM_TEST_OPTS_BASE, curvature_correction="3pt")
         opt = _make_rom_opt(func_rom, jac, func_full, opts)
-        x = opt.optimize(np.array([3.0]), band=_BAND)
+        opt.optimize(np.array([3.0]), band=_BAND)
         lines = (tmp_path / "fwi_linesearch_metrics.txt").read_text().splitlines()
         fused = [ln for ln in lines if "mode=fused" in ln]
         assert fused, lines
