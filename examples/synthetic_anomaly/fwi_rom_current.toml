@@ -1,0 +1,27 @@
+# MOR-TL FWI, "current" basis: a Frechet pass along the new direction d_k
+# builds the reduced basis, the line search runs on the reduced model.
+[model]
+file = "vp_start.hdf5"
+
+[inversion]
+method = "rom"
+parametrization = "1/c2"
+velocity_bounds = [1500.0, 3000.0]
+bands = [5.0, 8.0]
+min_depth = 30.0
+
+[optimizer]
+basis_direction = "current"
+frechet_order = 1
+line_search = "parabolic_escalate"
+iter_classic_prod = "parabolic_slope"
+escalate_factor = 2.0
+max_escalate = 8
+max_classic_fallback = 3
+plateau_check = false
+alpha = 1e-8
+minls = 1
+maxls = 2
+miniter = 1
+maxiter = 2
+nb_cf_check = 1

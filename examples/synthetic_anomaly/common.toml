@@ -1,0 +1,29 @@
+# Shared settings of the synthetic-anomaly example (merged with a case file).
+
+[mesh]
+lx = 1000.0
+ly = 500.0
+nx = 100
+ny = 50
+order = 2
+boundary = "abc"
+free_surface = false
+
+[time]
+t_max = 0.6
+dt = 2.0e-4
+dt_seismo = 4.0e-4
+dt_wavefield = 8.0e-4
+
+[source]
+type = "ricker2"
+frequency = 10.0
+
+[acquisition]
+# Coordinates slightly off the element boundaries.
+sources = { start = [200.031, 5.031], end = [800.031, 5.031], count = 3 }
+receivers = { start = [50.013, 20.013], end = [950.013, 20.013], count = 20 }
+
+[data]
+directory = "observed"
+pattern = "seismoTrace_shot;5;.sgy"

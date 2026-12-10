@@ -1,0 +1,17 @@
+# Classic FWI: steepest descent with full-order line search.
+[model]
+file = "vp_start.hdf5"
+
+[inversion]
+method = "classic"
+parametrization = "1/c2"
+velocity_bounds = [1500.0, 3000.0]
+bands = [5.0, 8.0]
+min_depth = 30.0
+
+[optimizer]
+minls = 2
+maxls = 3
+miniter = 1
+maxiter = 2
+nb_cf_check = 1

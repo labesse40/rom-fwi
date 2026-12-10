@@ -1,0 +1,3 @@
+# Observed data: forward modeling in the true model.
+[model]
+file = "vp_true.hdf5"

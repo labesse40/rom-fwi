@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "utilities2D"
+version = "1.0.0"
+description = "2D acoustic spectral-element modeling and full-waveform inversion with reduced-order (MOR-TL) line searches"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.23",
+    "scipy>=1.9",
+    "numba>=0.57",
+    "mpi4py>=3.1",
+    "h5py>=3.7",
+    "segyio>=1.9",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.5"]
+test = ["pytest>=7"]
+
+[project.scripts]
+utilities2D-modeling = "utilities2D.cli.modeling:main"
+utilities2D-fwi = "utilities2D.cli.fwi:main"
+
+[tool.setuptools.packages.find]
+include = ["utilities2D*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
