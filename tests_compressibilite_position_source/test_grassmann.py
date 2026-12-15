@@ -1,6 +1,6 @@
 """Tests de grassmann.py (donnees synthetiques) et grassmann_wave_equation.py (donnees synthetiques, puis petit probleme
-de tests_compressibilite_wave_equation.py).
-pytest tests_grassmann.py
+de test_compressibilite_wave_equation.py).
+pytest test_grassmann.py
 """
 import csv
 
@@ -11,7 +11,7 @@ import scipy.linalg as sla
 import compressibilite_wave_equation as cw
 import grassmann as gr
 import grassmann_wave_equation as gw
-from tests_compressibilite_wave_equation import OPTIONS, _problem
+from test_compressibilite_wave_equation import OPTIONS, _problem
 
 N_X, N = 300, 8
 DENSE = ("--n-sources", "33", "--n-train", "17")        # sources assez proches pour interpoler les bases

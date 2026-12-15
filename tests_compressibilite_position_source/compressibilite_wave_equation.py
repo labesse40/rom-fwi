@@ -27,7 +27,7 @@ factorisation creuse, donc 5 a 10 fois plus rapide. C'est lui qui sert de refere
 
 Resultats dans compressibilite_wave_equation_results/ : compressibilite.png (geometrie, erreur selon N),
 energie_cumulee.png, erreur_position_source.png, erreur_temps.png, propagation_<methode>_lineaire.gif et _log.gif,
-resultats.csv, temps.csv, execution.log. Tests : pytest tests_compressibilite_wave_equation.py
+resultats.csv, temps.csv, execution.log. Tests : pytest test_compressibilite_wave_equation.py
 """
 import argparse
 import csv

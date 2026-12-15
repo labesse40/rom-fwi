@@ -1,5 +1,5 @@
 """Tests de compressibilite_wave_equation.py sur un petit probleme (maillage 12 x 20, degre 3, 12 sources).
-pytest tests_compressibilite_wave_equation.py
+pytest test_compressibilite_wave_equation.py
 """
 import csv
 from functools import lru_cache

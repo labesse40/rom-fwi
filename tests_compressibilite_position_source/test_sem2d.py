@@ -1,4 +1,4 @@
-"""Validation numerique du solveur SEM 2D du depot (via sem2d_depot.py) : python tests_sem2d.py (ou pytest tests_sem2d.py).
+"""Validation numerique du solveur SEM 2D du depot (via sem2d_depot.py) : python test_sem2d.py (ou pytest test_sem2d.py).
 
 Ne sont gardes que les tests realisables avec le solveur du depot (elements carres, ABC sur toutes les aretes,
 vitesse constante par element, champs en float32).

@@ -27,7 +27,7 @@ remplace grassmann_wave_equation_results, le sous-dossier reste) :
     projection       erreur_N.png, erreur_position.png, angles.png, resultats.csv ;
     modele reduit    erreur_cout.png, modele_reduit.csv ;
     execution.log    tout ce qui s'affiche.
-Tests : pytest tests_grassmann.py
+Tests : pytest test_grassmann.py
 """
 import csv
 import time
