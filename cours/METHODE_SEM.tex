@@ -1,0 +1,810 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+
+\geometry{margin=2.5cm}
+
+\definecolor{navy}{RGB}{20,40,90}
+\definecolor{lightgray}{RGB}{245,245,245}
+
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries\color{navy}}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\bfseries\color{navy}}{\thesubsubsection}{1em}{}
+
+\newtcolorbox{remarque}[1][Remarque]{
+  colback=lightgray, colframe=navy, boxrule=0.5pt, arc=2pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  title={\small\textbf{#1}}, fonttitle=\small
+}
+
+\newtcolorbox{correction}[1][]{
+  colback=red!5, colframe=red!60!black, boxrule=0.7pt, arc=2pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  title={\small\textbf{Point de correction / vigilance}}, fonttitle=\small, #1
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textit{La méthode des éléments spectraux (SEM) --- Document explicatif détaillé}}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Notations abrégées
+\newcommand{\hpsi}{\hat\psi}
+\newcommand{\hx}{\hat x}
+\newcommand{\hxi}{\hat\xi}
+\newcommand{\homega}{\hat\omega}
+\newcommand{\hnabla}{\hat\nabla}
+\newcommand{\hK}{\hat K}
+\newcommand{\dd}{\,\mathrm{d}}
+
+\title{\color{navy}\textbf{La méthode des éléments spectraux (SEM)\\[8pt]
+\large Basé sur le manuscrit de Julien Besset\\
+\textit{A Model Order Reduction Strategy for Parametrized PDEs}}}
+\author{Document de synthèse pédagogique}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Ce document reprend, dans l'ordre logique de construction, l'intégralité de la section 1.2.2.1 du manuscrit de Julien Besset consacrée à la méthode des éléments spectraux (\emph{Spectral Element Method}, SEM) appliquée à l'équation d'onde acoustique. Chaque étape mathématique est détaillée dans son intégralité : justification des hypothèses fonctionnelles, construction des espaces polynomiaux, propriétés des points de Gauss-Lobatto, transformation géométrique élément de référence / élément physique, et calcul complet des trois matrices élémentaires (masse, amortissement, raideur) ainsi que du vecteur source.
+\end{abstract}
+\newpage
+\tableofcontents
+\newpage
+
+% ====================================================================
+\section{Cadre général et objectif de la section}
+% ====================================================================
+
+La section 1.2.2.1 du manuscrit décrit la discrétisation \textbf{spatiale} de l'équation d'onde acoustique par la méthode des éléments spectraux, en s'appuyant sur les références bibliographiques [81, 80, 26]. L'objectif est de transformer un problème continu, posé dans un espace de fonctions de dimension infinie ($H^1(\Omega)$), en un problème discret de dimension finie, formulé comme un système d'équations différentielles ordinaires (EDO) en temps :
+\[
+M\ddot u(t) + S\dot u(t) + Ru(t) = F(t),
+\]
+où $M$, $S$, $R$ sont respectivement les matrices de masse, d'amortissement (bord) et de raideur, et $F$ le vecteur source. La suite du document détaille, étape par étape, la construction rigoureuse de chacun de ces objets.
+
+% ====================================================================
+\section{Formulation faible continue}
+% ====================================================================
+
+\subsection{Écriture de la forme faible}
+
+On part de l'équation d'onde acoustique. Pour $f \in L^2(\Omega\times(0,T))$, on cherche $u(.,t)\in H^1(\Omega)$ avec $\dfrac{\partial^2 u}{\partial t^2}(.,t)\in L^2(\Omega)$, tel que pour tout $v\in H^1(\Omega)$~:
+\[
+\int_\Omega \frac{1}{c^2}\frac{\partial^2 u}{\partial t^2} v \dd x - \int_\Omega \Delta u\, v \dd x = \int_\Omega f v \dd x.
+\]
+
+Après application de la formule de Green (intégration par parties), on obtient la \textbf{véritable} forme faible~:
+\[
+\int_\Omega \frac{1}{c^2}\frac{\partial^2 u}{\partial t^2} v \dd x + \int_\Omega \nabla u\cdot\nabla v \dd x - \int_{\partial\Omega} \frac{\partial u}{\partial n} v \dd s = \int_\Omega f v \dd x, \qquad \forall v\in H^1(\Omega).
+\]
+
+\subsection{Pourquoi la régularité demandée semble excessive}
+
+Une question naturelle se pose : la première équation ci-dessus contient $\Delta u$, ce qui semble exiger davantage que $u\in H^1(\Omega)$, alors que $f$ n'est supposé que dans $L^2$. Voici l'explication complète.
+
+\begin{itemize}
+\item La \textbf{première} équation n'est pas encore la forme faible définitive : le terme $\int_\Omega \Delta u\, v\dd x$ est un produit $L^2$ classique. Pour qu'il ait un sens (Cauchy--Schwarz), il faut $\Delta u \in L^2(\Omega)$ --- ce que $u\in H^1(\Omega)$ seul ne garantit pas (cela ne garantit même pas l'existence de $\Delta u$ comme fonction, \textit{a priori} ce n'est qu'une distribution). Cette première équation suppose donc implicitement $u$ dans l'espace
+\[
+H(\Delta,\Omega) = \{u\in H^1(\Omega) : \Delta u \in L^2(\Omega)\} \subsetneq H^1(\Omega).
+\]
+\item C'est précisément le rôle de la formule de \textbf{Green} que d'affaiblir cette hypothèse : elle transforme $\int \Delta u\, v\dd x$ en $-\int \nabla u\cdot\nabla v\dd x + \text{terme de bord}$, ce qui ne demande plus que $\nabla u \in L^2(\Omega)$, donc $u\in H^1(\Omega)$ tout court. C'est le principe même de l'affaiblissement variationnel : on déplace une dérivée de $u$ vers $v$ pour diminuer la régularité exigée.
+\item Concernant $\partial^2 u/\partial t^2 \in L^2(\Omega)$~: c'est une hypothèse de régularité \textbf{en temps}, indépendante de la régularité spatiale, nécessaire pour que $\int_\Omega \frac{1}{c^2}\partial_t^2 u\, v\dd x$ ait un sens (car $v\in H^1(\Omega)\subset L^2(\Omega)$). Elle n'est pas déduite de $f\in L^2$ ; c'est une hypothèse posée directement sur la solution recherchée. Attention : avec seulement $f\in L^2$, $u(\cdot,0)\in H^1(\Omega)$ et $\partial_t u(\cdot,0)\in L^2(\Omega)$, la théorie standard de l'équation des ondes ne fournit que $\partial_t^2 u\in L^2(0,T;(H^1(\Omega))')$, et le terme d'inertie doit alors être compris comme un produit de dualité $\langle \frac{1}{c^2}\partial_t^2 u, v\rangle_{(H^1)',H^1}$. Obtenir $\partial_t^2 u(\cdot,t)\in L^2(\Omega)$ demande des données plus régulières (typiquement $u(\cdot,0)\in H^2$, $\partial_t u(\cdot,0)\in H^1$, $\partial_t f\in L^2$, avec conditions de compatibilité au bord).
+\end{itemize}
+
+\begin{remarque}
+Le terme de bord $\int_{\partial\Omega}\frac{\partial u}{\partial n}v\dd s$ est, par abus de notation, écrit comme un produit $L^2(\partial\Omega)$. En toute rigueur, puisque $u\in H^1(\Omega)$ avec $\Delta u\in L^2(\Omega)$ implique seulement $\partial u/\partial n \in H^{-1/2}(\partial\Omega)$, ce terme devrait être un produit de dualité $\langle H^{-1/2}(\partial\Omega), H^{1/2}(\partial\Omega)\rangle$.
+\end{remarque}
+
+Dans le cas de conditions de Dirichlet ou Neumann homogènes, le terme de bord s'annule et la forme faible se réduit à
+\[
+\int_\Omega \frac{1}{c^2}\frac{\partial^2 u}{\partial t^2} v \dd x + \int_\Omega \nabla u\cdot\nabla v \dd x = \int_\Omega f v \dd x.
+\]
+Les deux mécanismes sont différents : pour Neumann homogène, c'est $\partial u/\partial n=0$ qui annule le terme et l'espace reste $H^1(\Omega)$ ; pour Dirichlet homogène, il faut \textbf{changer d'espace} et chercher $u(\cdot,t)\in H^1_0(\Omega)$ avec des fonctions test $v\in H^1_0(\Omega)$ (donc $v=0$ sur $\partial\Omega$), ce qui annule le terme de bord.
+
+Pour la condition absorbante $\frac1c\partial_t u + \partial_n u = 0$ sur $\partial\Omega$, on remplace $\partial_n u$ par $-\frac1c\partial_t u$ dans le terme de bord. C'est une condition \textbf{naturelle} : elle n'est pas imposée dans l'espace d'approximation, elle est substituée dans la forme faible, qui devient
+\[
+\int_\Omega \frac{1}{c^2}\frac{\partial^2 u}{\partial t^2} v \dd x + \int_{\partial\Omega}\frac1c\frac{\partial u}{\partial t}\,v\dd s + \int_\Omega \nabla u\cdot\nabla v \dd x = \int_\Omega f v \dd x, \qquad \forall v\in H^1(\Omega).
+\]
+Les deux signes moins (celui de Green et celui de la condition) se compensent, et la forme faible ne contient plus aucune dérivée normale.
+
+% ====================================================================
+\section{Problème semi-discret en espace}
+% ====================================================================
+
+\subsection{Approximation de Galerkin}
+
+On introduit $u_h, v_h$ approchant $u,v$ dans un espace de dimension finie $U_h \subset H^1(\Omega)$. Le problème discret s'écrit : trouver $u_h(\cdot,t)\in U_h$ tel que pour tout $v_h\in U_h$,
+\[
+\int_\Omega \frac{1}{c^2}\frac{\partial^2 u_h}{\partial t^2} v_h \dd x + \int_\Omega \nabla u_h\cdot\nabla v_h \dd x - \int_{\partial\Omega} \frac{\partial u_h}{\partial n} v_h \dd s = \int_\Omega f v_h \dd x. \tag{1.2}
+\]
+
+On introduit un maillage $\mathcal T_h = \bigcup_{l=1}^{N_{elem}} K_l$ dont les éléments sont \textbf{d'intérieurs disjoints} (deux éléments voisins partagent une face, une arête ou un sommet). On note $\{\psi_i\}_{1\le i\le N_x}$ la base \textbf{globale} de $U_h$, où $N_x$ est le nombre total de degrés de liberté (ddl) dans $\Omega$ ; la restriction de chaque $\psi_i$ à un élément $K_l$ est soit nulle, soit l'une des $N_{dof}=(r+1)^3$ fonctions de base \textbf{locales} de $K_l$ (construites en Section~\ref{sec:base}). On écrit alors
+\[
+u_h(x,t) = \sum_{i=1}^{N_x} u_i(t)\,\psi_i(x). \tag{1.3}
+\]
+
+\subsection{Substitution de (1.3) dans (1.2) : détail complet}
+
+On choisit $v_h = \psi_j(x)$ pour $j$ fixé, $1\le j\le N_x$ : tester (1.2) contre chaque fonction de base, pour $j=1,\dots,N_x$, donne exactement $N_x$ équations pour les $N_x$ inconnues $u_i(t)$.
+
+\paragraph{Idée clé : séparation espace/temps.} Comme $\psi_i(x)$ ne dépend que de l'espace et $u_i(t)$ que du temps, dérivation temporelle et dérivation spatiale agissent chacune sur un facteur différent.
+
+\textbf{Terme de masse (dérivée seconde en temps)} :
+\[
+\frac{\partial^2 u_h}{\partial t^2}(x,t) = \sum_{i=1}^{N_x} \frac{\dd^2 u_i}{\dd t^2}(t)\,\psi_i(x)
+\]
+(la dérivée temporelle ne touche que $u_i(t)$). En injectant dans le terme :
+\[
+\int_\Omega \frac{1}{c^2}\Big(\sum_i \frac{\dd^2 u_i}{\dd t^2}\psi_i(x)\Big)\psi_j(x)\dd x.
+\]
+
+\textbf{Terme de raideur (gradient spatial)} :
+\[
+\nabla u_h(x,t) = \sum_{i=1}^{N_x} u_i(t)\,\nabla\psi_i(x)
+\]
+(ici c'est l'inverse : $\nabla$ ne touche que $\psi_i(x)$, $u_i(t)$ sort comme scalaire).
+
+\textbf{Terme de bord (condition absorbante)} : on substitue d'abord la condition, comme en Section~2, ce qui remplace $-\int_{\partial\Omega}\frac{\partial u_h}{\partial n}v_h\dd s$ par $\int_{\partial\Omega}\frac1c\frac{\partial u_h}{\partial t}v_h\dd s$. La dérivée temporelle ne touche ensuite que $u_i(t)$, comme pour la masse :
+\[
+\frac{\partial u_h}{\partial t}(x,t) = \sum_{i=1}^{N_x} \frac{\dd u_i}{\dd t}(t)\,\psi_i(x).
+\]
+
+\paragraph{Permutation somme/intégrale.} La somme étant finie, on l'échange librement avec l'intégrale (linéarité, sans besoin de convergence dominée) :
+\[
+\sum_{i=1}^{N_x}\left\{ \ddot u_i(t)\underbrace{\int_\Omega \frac{1}{c^2}\psi_i\psi_j\dd x}_{\to\, M_{i,j}} + \dot u_i(t)\underbrace{\int_{\partial\Omega}\frac1c\,\psi_i\psi_j\dd s}_{\to\, S_{i,j}} + u_i(t)\underbrace{\int_\Omega \nabla\psi_i\cdot\nabla\psi_j\dd x}_{\to\, R_{i,j}}\right\} = \int_\Omega f\psi_j\dd x.
+\]
+
+On définit ainsi :
+\[
+M_{i,j} = \int_\Omega \frac{1}{c^2}\psi_i\psi_j\dd x, \qquad
+R_{i,j} = \int_\Omega \nabla\psi_i\cdot\nabla\psi_j\dd x, \qquad
+S_{i,j} = \int_{\partial\Omega}\frac1c\,\psi_i\psi_j\dd s, \tag{1.4--1.6}
+\]
+\[
+F_j = \int_\Omega f\psi_j \dd x. \tag{1.7}
+\]
+Pour Dirichlet ou Neumann homogènes, le terme de bord est nul et on pose simplement $S=0$.
+
+Comme $M$, $S$ et $R$ sont symétriques, $\sum_i M_{i,j}\ddot u_i = (M\ddot u)_j$, $\sum_i S_{i,j}\dot u_i = (S\dot u)_j$ et $\sum_i R_{i,j}u_i=(Ru)_j$. L'équation ci-dessus est donc la ligne $j$ du système matriciel
+\[
+M\ddot u + S\dot u + Ru = F,
+\]
+écrite avant l'introduction formelle des notations matricielles.
+
+% ====================================================================
+\section{Choix des éléments : pourquoi des hexaèdres ?}
+% ====================================================================
+
+La définition initiale de la triangulation reste générale : \textit{« for each element $K_l$ (a tetrahedra or an hexahedra in 3D) »}. Mais dès que l'on introduit les points de Gauss-Lobatto, le manuscrit précise :
+
+\begin{quote}
+\textit{« Moreover, when used with hexahedral mesh, the GL points and weights give a diagonal mass matrix, which is not true if employed on tetrahedra. »}
+\end{quote}
+
+\paragraph{Raison géométrique.} Les fonctions de base tensorisées (voir Section~\ref{sec:base}) reposent sur une structure de produit tensoriel $1D\times 1D\times 1D$. Cette structure n'existe naturellement que sur un domaine de référence \textbf{cubique} $\hK=[-1,1]^3$, qui se transforme ensuite en hexaèdre via $T_l$. Sur un tétraèdre, les coordonnées barycentriques ne permettent pas cette factorisation tensorielle. Avec l'espace polynomial standard $P_r$, il n'existe pas de règle de quadrature dont les nœuds soient exactement les points d'interpolation et qui soit \textbf{suffisamment précise} pour préserver l'ordre de convergence de la méthode. Or c'est cette coïncidence nœuds d'interpolation / nœuds de quadrature qui fait apparaître les symboles de Kronecker et donc la diagonalité de $M$. (Sur hexaèdre non plus, la quadrature GL n'est pas exacte pour la masse, cf. remarque en Section~\ref{sec:M} : elle y est seulement assez précise pour ne pas dégrader la convergence.)
+
+\textbf{Conclusion} : bien que la définition générale évoque tétraèdres ou hexaèdres, toute la construction de la section 1.2.2.1 (équations 1.8 à 1.15) est implicitement bâtie pour des \textbf{hexaèdres}. Sur tétraèdres avec l'espace $P_r$ standard, on perdrait l'avantage principal de la SEM (matrice de masse diagonale, donc schéma explicite en temps très efficace).
+
+\begin{remarque}
+Il existe des éléments tétraédriques à masse condensée (Mulder, 1996 ; Cohen, Joly, Roberts, Tordjman, 2001), mais ils exigent d'\textbf{enrichir} l'espace $P_r$ par des fonctions bulles et des nœuds supplémentaires, ce qui augmente le nombre de ddl par élément. Ils sortent du cadre du manuscrit.
+\end{remarque}
+
+% ====================================================================
+\section{Construction de l'espace d'approximation et de la base}
+\label{sec:base}
+% ====================================================================
+
+\subsection{\texorpdfstring{L'espace $U_h^r$ et le rôle de $Q_r$}{L'espace U\_h\textasciicircum r et le rôle de Q\_r}}
+
+\[
+U_h^r = \left\{ u_h\in H^1(\Omega),\ \text{tel que } u_h|_{K_l}\circ T_l\in Q_r,\ \ l=1,\dots,N_{elem} \right\}
+\]
+
+Une fonction appartient à $U_h^r$ si, ramenée sur l'élément de référence $\hK$ par la transformation géométrique $T_l$ (Section~\ref{sec:Tl}), sa restriction à chaque élément $K_l$ appartient à l'espace polynomial $Q_r$. La composition par $T_l$ est indispensable : $Q_r$ est défini en coordonnées de référence $\hx$. Si $K_l$ est un parallélépipède rectangle aligné sur les axes, $u_h|_{K_l}$ appartient aussi à $Q_r$ en coordonnées physiques $x$. Si $T_l$ est affine sans être aligné sur les axes (élément tourné ou cisaillé), $u_h|_{K_l}$ est encore un polynôme en $x$, mais en général \textbf{pas} un élément de $Q_r$ : par exemple, en 2D, $\hx_1\hx_2$ devient $x_1^2-x_2^2$ pour $\hx_1=x_1+x_2$, $\hx_2=x_1-x_2$. Enfin, si $T_l$ n'est pas affine (élément déformé), $u_h|_{K_l}$ n'est même plus un polynôme en $x$. L'appartenance globale à $H^1(\Omega)$ impose une condition de continuité aux interfaces entre éléments.
+
+\[
+Q_r = \left\{ \sum_{p,q,s=0}^{r} a_{p,q,s}\, \hx_1^{\,p}\hx_2^{\,q}\hx_3^{\,s},\ a_{p,q,s}\in\mathbb{R} \right\}, \qquad \dim Q_r=(r+1)^3.
+\]
+
+\begin{remarque}
+$Q_r$ n'est \textbf{pas} l'espace des polynômes de degré total $\le r$ (qui serait $P_r$), mais l'espace des polynômes de degré $\le r$ \textbf{dans chaque variable séparément} (produit tensoriel de trois espaces 1D de dimension $r+1$). Un monôme comme $\hx_1^{\,r}\hx_2^{\,r}\hx_3^{\,r}$ est ainsi autorisé, bien que de degré total $3r$. Cette distinction est ce qui rend possible toute la construction tensorielle qui suit.
+\end{remarque}
+
+\subsection{Points de Gauss-Lobatto sur l'élément de référence}
+
+On travaille sur l'élément de référence $\hK=[-1,1]^3$. Les degrés de liberté sont les points de \textbf{Gauss-Lobatto-Legendre} en 3D (souvent abrégés GLL ; on garde ici l'abréviation GL du manuscrit), donnant $(r+1)^3$ ddl par élément. En 1D, les $r+1$ points GL sont $\hxi_1=-1$, $\hxi_{r+1}=1$ et les $r-1$ racines de $L_r'$ (dérivée du polynôme de Legendre de degré $r$). Le fait que les extrémités $\pm1$ soient des nœuds est essentiel : il place des ddl sur les faces de l'élément, ce qui permet d'imposer la continuité $H^1$ entre éléments et d'évaluer les intégrales de bord aux nœuds (Section~\ref{sec:S}). Ce n'est pas le cas des points de Gauss-Legendre, tous situés strictement à l'intérieur de $]-1,1[$ : à nombre de points égal, ils donnent une quadrature plus précise (exacte jusqu'au degré $2r+1$, contre $2r-1$ pour Gauss-Lobatto), mais ne placent aucun nœud sur les faces de l'élément.
+
+\[
+\hxi_{p,q,s} = (\hxi_p,\hxi_q,\hxi_s), \qquad
+\homega_{p,q,s} = \homega_p\,\homega_q\,\homega_s, \qquad p,q,s=1,\dots,r+1. \tag{1.8--1.9}
+\]
+
+Le fait que le poids 3D soit un simple \textbf{produit} des poids 1D découle directement de la structure tensorielle du cube de référence : la quadrature GL 3D sur $[-1,1]^3$ n'est rien d'autre que l'application successive de la règle 1D dans chaque direction.
+
+\textbf{Deux motivations pour ce choix de points} :
+\begin{enumerate}
+\item \textbf{Convergence exponentielle} en montée en ordre $r$ pour une solution régulière (référence [49]) --- propriété classique des points GL, contrairement à des points équirépartis qui souffriraient du phénomène de Runge.
+\item \textbf{Diagonalité de la matrice de masse} sur maillage hexaédrique, \textit{à condition} que points d'interpolation et points de quadrature coïncident --- coïncidence organisée dès cette étape.
+\end{enumerate}
+
+\subsection{Fonctions de base 1D : polynômes de Lagrange}
+
+Chaque ddl $(p,q,s)$ sur $\hK$ porte une fonction de base, polynôme de degré $r$ dans chaque variable, valant 1 au point associé et 0 aux autres points GL.
+
+\subsubsection{Écriture tensorielle}
+\[
+\hpsi_i(\hx_1,\hx_2,\hx_3) = \hpsi_{i_1}(\hx_1)\,\hpsi_{i_2}(\hx_2)\,\hpsi_{i_3}(\hx_3), \tag{1.10}
+\]
+avec l'indexation
+\[
+i = i_1 + (r+1)(i_2-1) + (r+1)^2(i_3-1), \qquad i_1,i_2,i_3=1,\dots,r+1.
+\]
+C'est une bijection entre l'indice \textbf{local} $i\in\{1,\dots,(r+1)^3\}$ (numérotation linéaire au sein de l'élément ; le passage à l'indice global de (1.3) se fait par l'application de connectivité $\sigma$ introduite en (1.11)) et le triplet $(i_1,i_2,i_3)$ (structure tensorielle direction par direction) — une numérotation « lexicographique », analogue à l'aplatissement d'un tableau 3D en 1D.
+
+\subsubsection{Les fonctions 1D explicites}
+\[
+\hpsi_{i_d}(\hx_d) = \prod_{\substack{m=1\\ m\ne i_d}}^{r+1} \frac{\hx_d - \hxi_m}{\hxi_{i_d}-\hxi_m}, \qquad d=1,2,3. \tag{formule de Lagrange}
+\]
+(L'indice de direction est noté $d$ pour ne pas le confondre avec l'indice $j$ des fonctions de base.)
+
+\paragraph{Preuve détaillée de la propriété d'interpolation.}
+\begin{itemize}
+\item \emph{Degré} : le produit contient $r$ facteurs linéaires (tous les $m\ne i_d$), donc $\hpsi_{i_d}$ est de degré exactement $r$ en $\hx_d$ — cohérent avec $Q_r$.
+\item \emph{Annulation aux autres nœuds} : pour $k\ne i_d$, le produit contient forcément le facteur $m=k$, qui vaut $\dfrac{\hxi_k-\hxi_k}{\hxi_{i_d}-\hxi_k}=0$. Un seul facteur nul annule tout le produit : $\hpsi_{i_d}(\hxi_k)=0$.
+\item \emph{Valeur au nœud propre} : en $\hx_d=\hxi_{i_d}$, chaque facteur devient $\frac{\hxi_{i_d}-\hxi_m}{\hxi_{i_d}-\hxi_m}=1$, donc $\hpsi_{i_d}(\hxi_{i_d}) = 1$.
+\end{itemize}
+D'où la propriété d'interpolation 1D :
+\[
+\hpsi_{i_d}(\hxi_k) = \delta_{i_d,k}.
+\]
+Le dénominateur $\prod_{m\ne i_d}(\hxi_{i_d}-\hxi_m)$ n'est qu'une constante de \textbf{normalisation}, indépendante de $\hx_d$.
+
+\subsubsection{Propriété d'interpolation 3D}
+
+On note $\hxi^{(j)} := \hxi_{j_1,j_2,j_3}=(\hxi_{j_1},\hxi_{j_2},\hxi_{j_3})$ le nœud 3D associé à l'indice local $j$ (à ne pas confondre avec le point 1D $\hxi_p$). En évaluant (1.10) en ce nœud :
+\[
+\hpsi_i(\hxi^{(j)}) = \hpsi_{i_1}(\hxi_{j_1})\cdot\hpsi_{i_2}(\hxi_{j_2})\cdot\hpsi_{i_3}(\hxi_{j_3}) = \delta_{i_1,j_1}\,\delta_{i_2,j_2}\,\delta_{i_3,j_3} = \delta_{i,j}. \tag{propriété clé}
+\]
+Un produit de trois facteurs valant chacun $0$ ou $1$ ne vaut $1$ que si les \textbf{trois} coïncident simultanément : $\hpsi_i(\hxi^{(j)})=1 \iff j=i$ (triplet complet). Il suffit qu'\textbf{une seule} coordonnée diffère pour annuler tout le produit.
+
+\begin{remarque}[Pourquoi cette propriété est centrale]
+C'est exactement cette propriété qui, réinjectée dans le calcul de $M_{i,j}$ et $S_{i,j}$, fait apparaître les symboles de Kronecker qui annulent les termes hors-diagonale. C'est aussi elle qui explique \textbf{pourquoi} la matrice de raideur $R_{i,j}$ ne se simplifie que partiellement : dès qu'une direction porte une \textbf{dérivée} ($\hpsi'_{i_1}$ au lieu de $\hpsi_{i_1}$), cette propriété de Kronecker ne s'applique plus dans cette direction, car la dérivée d'un polynôme de Lagrange évaluée en un nœud GL n'a aucune raison de valoir 0 ou 1.
+\end{remarque}
+
+% ====================================================================
+\section{Transformation géométrique élément de référence -- élément physique}
+\label{sec:Tl}
+% ====================================================================
+
+\subsection{\texorpdfstring{Construction de $T_l$}{Construction de T\_l}}
+
+Soit $T_l$ l'application telle que $T_l(\hK)=K_l$. Pour un hexaèdre $K_l$ défini par ses nœuds physiques $V_i\in\mathbb{R}^3$, $i=1,\dots,(r+1)^3$ :
+\[
+T_l(\hx) = \sum_{i=1}^{(r+1)^3} V_i\,\hpsi_i(\hx).
+\]
+
+C'est une approche \textbf{isoparamétrique} : la géométrie est interpolée avec le même espace polynomial que la solution physique.
+
+\paragraph{Vérification.} En évaluant en un nœud de référence $\hxi^{(j)}$, la propriété d'interpolation $\hpsi_i(\hxi^{(j)})=\delta_{i,j}$ fait qu'un seul terme de la somme survit :
+\[
+T_l(\hxi^{(j)}) = \sum_i V_i\,\delta_{i,j} = V_j,
+\]
+c'est-à-dire que $T_l$ envoie bien le $j$-ème nœud de référence sur le $j$-ème nœud physique. Entre les nœuds, la formule \textbf{interpole} continûment la position géométrique ; pour $r\ge2$, elle permet de représenter des éléments à arêtes et faces courbes. Pour $r=1$ (8 sommets), $T_l$ est \textbf{trilinéaire} : les arêtes restent droites, mais $T_l$ n'est affine (donc $J_l$ constant) que si $K_l$ est un parallélépipède. Contrairement au tétraèdre $P_1$, un hexaèdre quelconque n'a donc pas de jacobien constant, même à l'ordre 1.
+
+\subsection{Fonctions de base transportées}
+
+\[
+\hpsi_i = \psi_i\circ T_l \quad\Longleftrightarrow\quad \psi_i = \hpsi_i\circ T_l^{-1}.
+\]
+
+La première relation signifie : pour tout point de référence $\hx$, $\hpsi_i(\hx) = \psi_i(T_l(\hx)) = \psi_i(x)$. On \textbf{définit} $\psi_i$ sur l'élément physique de sorte que sa valeur en $x=T_l(\hx)$ égale $\hpsi_i(\hx)$ : $\psi_i$ n'est que $\hpsi_i$ « transportée » via le changement de repère, sans changer de valeur.
+
+\subsection{Transformation du gradient}
+
+\[
+\nabla\psi_i = J_l^{-T}\,\hnabla\hpsi_i, \qquad \hnabla = (\partial_{\hx_1},\partial_{\hx_2},\partial_{\hx_3}),
+\]
+où $J_l$ est la matrice jacobienne de $T_l$.
+
+\paragraph{Dérivation complète.} En dérivant $\hpsi_i(\hx)=\psi_i(T_l(\hx))$ par rapport à $\hx$ (règle de dérivation en chaîne pour une composition $\mathbb{R}^3\to\mathbb{R}^3\to\mathbb{R}$) :
+\[
+\hnabla\hpsi_i(\hx) = J_l(\hx)^T\,(\nabla\psi_i)(T_l(\hx)) = J_l^T\,\nabla\psi_i.
+\]
+En multipliant à gauche par $J_l^{-T}=(J_l^T)^{-1}$ (ce qui suppose $J_l$ inversible, i.e. l'élément non dégénéré) :
+\[
+J_l^{-T}\,\hnabla\hpsi_i = J_l^{-T}J_l^T\,\nabla\psi_i = \nabla\psi_i.
+\]
+D'où $\nabla\psi_i = J_l^{-T}\hnabla\hpsi_i$.
+
+\begin{remarque}
+Cette formule fournit l'outil manquant pour transformer toute intégrale portant sur $K_l$ (forme inconnue) en intégrale sur $\hK$ (parfaitement connu) : pour les \textbf{valeurs} de fonctions, $\psi_i(x)=\hpsi_i(\hx)$ suffit (utilisé pour $M_{i,j}$, $S_{i,j}$) ; pour les \textbf{gradients} (nécessaires dans $R_{i,j}$), il faut en plus cette formule de transformation.
+\end{remarque}
+
+% ====================================================================
+\section{\texorpdfstring{Calcul de la matrice de masse $M_{i,j}$}{Calcul de la matrice de masse M\_ij}}
+\label{sec:M}
+% ====================================================================
+
+\subsection{Changement de variable}
+
+\[
+(M_l^h)_{i,j} =\dfrac{1}{c^2} \int_{K_l}\psi_i\psi_j\dd x =\dfrac{1}{c^2} \int_{\hK} |\det J_l(\hx)|\,\hpsi_i\,\hpsi_j\dd\hx.
+\]
+Le facteur $|\det J_l(\hx)|$ (valeur absolue du déterminant de la matrice jacobienne $J_l$) est le facteur standard de changement de variable ($\dd x = |\det J_l(\hx)|\dd\hx$), et $\psi_i(x)=\hpsi_i(\hx)$ d'après la relation établie précédemment. On ramène ainsi l'intégrale sur $K_l$ (inconnu) à une intégrale sur $\hK$ (fixe et connu).
+
+\begin{remarque}[Célérité $c$]
+Sortir $1/c^2$ de l'intégrale suppose $c$ \textbf{constante sur chaque élément} $K_l$ (milieu homogène par morceaux, $c=c_l$ sur $K_l$). Si $c$ varie à l'intérieur d'un élément, $1/c^2$ reste dans l'intégrande et est évalué aux points de quadrature : on remplace alors $\frac{1}{c^2}$ par $\frac{1}{c^2(T_l(\hxi_{p,q,s}))}$ dans les formules ci-dessous, sans rien changer au mécanisme de diagonalisation. Il en va de même pour le facteur $1/c$ de la matrice de bord (Section~\ref{sec:S}).
+\end{remarque}
+
+\subsection{Application de la quadrature de Gauss-Lobatto}
+
+\[
+(M_l^h)_{i,j} = \frac{1}{c^2}\sum_{p,q,s=1}^{r+1} \homega_{p,q,s}\,|\det J_l(\hxi_{p,q,s})|\,\hpsi_i(\hxi_{p,q,s})\,\hpsi_j(\hxi_{p,q,s}).
+\]
+Ici, les points de quadrature $\hxi_{p,q,s}$ sont \textbf{exactement les mêmes} que les points d'interpolation des fonctions de base --- coïncidence délibérée, condition nécessaire à ce qui suit.
+
+\begin{remarque}
+La règle GL à $r+1$ points par direction est exacte jusqu'au degré $2r-1$ ; le produit $\hpsi_i\hpsi_j$ est de degré $2r$ par direction. S'y ajoutent le facteur $|\det J_l|$, qui n'est constant que pour un parallélépipède, et éventuellement $1/c^2$. L'intégrale n'est donc pas calculée exactement : c'est la \textbf{condensation de masse} (« mass lumping »). Cette erreur de quadrature est du même ordre que l'erreur d'interpolation et ne dégrade pas l'ordre de convergence de la méthode $Q_r$ (Maday et Rønquist ; Cohen, \textit{Higher-Order Numerical Methods for Transient Wave Equations}). C'est l'approche standard en SEM. La même remarque vaut pour $R$ (Section~\ref{sec:R}), dont l'intégrande contient en plus le facteur rationnel $J_l^{-1}J_l^{-T}$.
+\end{remarque}
+
+\subsection{Effondrement de la triple somme}
+
+\'Etapes détaillées :
+\begin{enumerate}
+\item $\hpsi_i(\hxi_{p,q,s}) = \delta_{i_1,p}\delta_{i_2,q}\delta_{i_3,s}$ : ce facteur est nul partout sauf en $(p,q,s)=(i_1,i_2,i_3)$. La triple somme s'effondre donc à ce seul terme :
+\[
+\sum_{p,q,s} \homega_{p,q,s}|\det J_l(\hxi_{p,q,s})|\,\hpsi_i(\hxi_{p,q,s})\hpsi_j(\hxi_{p,q,s}) = \homega_{i_1,i_2,i_3}|\det J_l(\hxi_{i_1,i_2,i_3})|\cdot\hpsi_j(\hxi_{i_1,i_2,i_3}).
+\]
+\item On évalue le second facteur au même point : $\hpsi_j(\hxi_{i_1,i_2,i_3}) = \delta_{j_1,i_1}\delta_{j_2,i_2}\delta_{j_3,i_3}$.
+\end{enumerate}
+D'où le résultat final :
+\[
+\boxed{(M_l^h)_{i,j} = \frac{1}{c^2}\,\homega_{i_1,i_2,i_3}\,|\det J_l(\hxi_{i_1,i_2,i_3})|\,\delta_{i_1,j_1}\delta_{i_2,j_2}\delta_{i_3,j_3}.} \tag{1.4 discrétisée}
+\]
+
+\subsection{Diagonalité stricte}
+
+Le produit $\delta_{i_1,j_1}\delta_{i_2,j_2}\delta_{i_3,j_3}$ ne vaut 1 que si les trois égalités sont vraies simultanément, ce qui équivaut (via la bijection $i\leftrightarrow(i_1,i_2,i_3)$) à $i=j$. Dès qu'\textbf{une seule} coordonnée diffère, le coefficient est nul : la matrice $(M_l^h)$ est \textbf{rigoureusement diagonale} --- conséquence algébrique exacte, non une approximation, du choix « points de quadrature = points d'interpolation ».
+
+Valeur des entrées non nulles :
+\[
+(M_l^h)_{i,i} = \frac{1}{c^2}\,\homega_{i_1,i_2,i_3}\,|\det J_l(\hxi_{i_1,i_2,i_3})| \;>\;0,
+\]
+strictement positive, cohérent avec le caractère défini positif attendu d'une matrice de masse.
+
+\subsection{Assemblage global}
+
+\[
+M_{i,j} = \sum_{l=1}^{N_{elem}}\ \sum_{\substack{i',j'\,:\ \sigma(l,i')=i,\\ \hphantom{i',j'\,:\ }\sigma(l,j')=j}} (M_l^h)_{i',j'}, \tag{1.11}
+\]
+où $\sigma:(l,i')\mapsto i$ associe à un couple (élément, indice local) l'indice global correspondant, encodant la connectivité du maillage. Seuls les éléments contenant les nœuds globaux $i$ et $j$ contribuent (la somme intérieure est vide sinon) ; un nœud partagé entre plusieurs éléments reçoit des contributions de chacun. La même convention d'assemblage est utilisée pour $S$, $R$ et $F$ en (1.12), (1.14) et (1.15).
+
+\paragraph{Pourquoi l'assemblage préserve la diagonalité.} Toute contribution non nulle à $M_{i,j}$ ($i\ne j$) proviendrait d'un terme local $(M_l^h)_{i',j'}$ avec $\sigma(l,i')=i\ne j=\sigma(l,j')$, donc $i'\ne j'$ (car $\sigma$ est une fonction bien définie). Or tout terme local avec $i'\ne j'$ est nul. Donc \textbf{aucune contribution non nulle} ne peut jamais atterrir hors de la diagonale globale.
+
+\begin{remarque}[Conséquence pratique majeure]
+La matrice de masse globale se stocke comme un simple \textbf{vecteur} de $N_x$ valeurs, et son inversion (nécessaire à chaque pas de temps dans un schéma explicite) se réduit à $N_x$ divisions scalaires indépendantes — c'est l'avantage computationnel central de la SEM.
+\end{remarque}
+
+% ====================================================================
+\section{\texorpdfstring{Calcul de la matrice de bord (amortissement) $S_{i,j}$}{Calcul de la matrice de bord (amortissement) S\_ij}}
+\label{sec:S}
+% ====================================================================
+
+\subsection{Cas trivial (Dirichlet/Neumann)}
+
+Pour Dirichlet homogène, on travaille dans $H_0^1(\Omega)$ : $v=0$ sur $\partial\Omega$. Pour Neumann homogène, $\partial u/\partial n=0$ sur $\partial\Omega$. Dans les deux cas le terme de bord de (1.2) est nul et $S=0$.
+
+\subsection{Condition absorbante (ABC)}
+
+\[
+B_c = \frac{1}{c}\frac{\partial}{\partial t} + \frac{\partial}{\partial n}.
+\]
+Physiquement, imposer $B_c u=0$ au bord sert à \textbf{réduire} la réflexion artificielle d'une onde sur la frontière tronquée du domaine de calcul, pour imiter un domaine infini. Cette condition du premier ordre (Engquist--Majda) est exactement transparente pour une onde plane arrivant en \textbf{incidence normale}. En incidence oblique, une partie de l'onde est encore réfléchie, et cette part croît avec l'angle d'incidence. D'où le nom « damping integral » (intégrale d'amortissement) donné au terme correspondant.
+
+\subsection{\texorpdfstring{Rappel : origine de $S$}{Rappel : origine de S}}
+
+La matrice $S$ a été définie en (1.6) :
+\[
+S_{i,j} = \int_{\partial\Omega} \frac1c\,\psi_i(x)\,\psi_j(x)\dd s .
+\]
+Elle provient de la substitution de $\partial_n u = -\frac1c\partial_t u$ dans le terme de bord de la forme faible (Section~2). Le $\partial/\partial t$ n'a pas disparu : il a été \textbf{factorisé à l'extérieur} de l'intégrale, sous la forme $\dot u_i(t)$, comme $\ddot u_i(t)$ pour la masse. Il ne reste dans l'intégrale que des quantités purement spatiales.
+
+\begin{remarque}[Pourquoi substituer \emph{avant} de discrétiser]
+La solution discrète $u_h$ ne vérifie \textbf{pas} la condition absorbante point par point : en général, $\sum_i u_i(t)\,\partial_n\psi_i \ne -\frac1c\sum_i \dot u_i(t)\,\psi_i$ sur $\partial\Omega$. On ne peut donc pas obtenir $S$ en égalant ces deux expressions au niveau discret. La condition est satisfaite \emph{faiblement}, par l'intermédiaire de la forme faible où elle a été substituée. C'est ce qui transforme le terme de bord en un véritable terme d'\textbf{amortissement}, proportionnel à la vitesse $\dot u$ comme un frottement visqueux, et non en un terme de rigidité supplémentaire.
+\end{remarque}
+$S$ est symétrique et \textbf{semi-définie positive} : $\dot u^T S\dot u=\int_{\partial\Omega}\frac1c\,|\partial_t u_h|^2\dd s\ge0$. Elle n'est pas définie positive, car ses lignes associées aux ddl intérieurs sont nulles. Elle est définie positive seulement si on la restreint aux ddl de la frontière absorbante. Cela suffit pour que le terme $S\dot u$ de (1.17) \textbf{dissipe} l'énergie, au lieu d'en créer.
+
+\subsection{\texorpdfstring{Pourquoi on ne peut pas réutiliser $|\det J_l|$ directement}{Pourquoi on ne peut pas réutiliser det J\_l directement}}
+
+Pour $M_{i,j}$, on utilisait $\dd x = |\det J_l(\hx)|\dd\hx$ (facteur de dilatation de \textbf{volume}). Ici l'intégrale porte sur une \textbf{face 2D} de $K_l$ : il faut un facteur de dilatation d'\textbf{aire}, notion différente.
+
+\subsection{Construction de l'élément de surface}
+
+Considérons une face $\hat F$ du cube de référence, par exemple $\hat F=\{\hx_3=\pm1\}$, paramétrée par $(\hx_1,\hx_2)\in[-1,1]^2$. Son image $T_l(\hat F)$ est une face de $K_l$. L'élément d'aire est la norme du produit vectoriel des deux vecteurs tangents :
+\[
+\dd s = \left\| \frac{\partial T_l}{\partial \hx_1} \times \frac{\partial T_l}{\partial \hx_2} \right\|\dd\hx_1\dd\hx_2.
+\]
+Les vecteurs $\partial T_l/\partial\hx_1$ et $\partial T_l/\partial\hx_2$ sont les deux premières colonnes de $J_l$. On a l'identité (matrice des cofacteurs) $J_l e_1\times J_l e_2 = \det(J_l)\,J_l^{-T}e_3$. C'est un cas particulier de la \textbf{formule de Nanson}, qui relie la normale unitaire physique $n$ à la normale unitaire de référence $\hat n$ :
+\[
+n\,\dd s = \det(J_l)\,J_l^{-T}\,\hat n\,\dd\hat s .
+\]
+En prenant la norme (puisque $\|n\|=1$) :
+\[
+\dd s = |\det J_l(\hx)|\,\big\|J_l^{-T}(\hx)\,\hat n\big\|\,\dd\hat s .
+\]
+Cette formule réutilise directement $J_l$, déjà calculé pour l'intégrale de volume, et elle vaut pour n'importe quelle face de $\hK$ ($\hat n=\pm e_1,\pm e_2,\pm e_3$). Elle donne aussi la normale physique $n=\det(J_l)J_l^{-T}\hat n/\|\det(J_l)J_l^{-T}\hat n\|$.
+
+On note
+\[
+|J_{\partial l}(\hx)| := |\det J_l(\hx)|\,\big\|J_l^{-T}(\hx)\,\hat n\big\|
+\]
+ce facteur scalaire de dilatation d'aire, analogue de $|\det J_l|$ pour le volume. Ce n'est pas un nouvel objet indépendant : il se déduit entièrement de $J_l$.
+
+\subsection{Quadrature et effondrement}
+
+Sur la face $\hat F=\{\hx_3=\pm1\}$, on utilise la quadrature GL \textbf{2D} : les nœuds sont $(\hxi_p,\hxi_q,\pm1)$ et les poids $\homega_p\homega_q$, pour $p,q=1,\dots,r+1$. Il n'y a pas de somme sur $s$ : la troisième coordonnée est fixée à $\hxi_{s_F}=\pm1$, avec $s_F=1$ ou $r+1$. Comme les points GL contiennent les extrémités $\pm1$, ces nœuds de quadrature sont exactement les ddl situés sur la face :
+\[
+(S_{\partial l}^h)_{i,j} = \frac1c\sum_{p,q=1}^{r+1} \homega_p\,\homega_q\,|J_{\partial l}(\hxi_p,\hxi_q,\hxi_{s_F})|\,\hpsi_i(\hxi_p,\hxi_q,\hxi_{s_F})\,\hpsi_j(\hxi_p,\hxi_q,\hxi_{s_F}).
+\]
+On applique la propriété d'interpolation : $\hpsi_i(\hxi_p,\hxi_q,\hxi_{s_F})=\delta_{i_1,p}\,\delta_{i_2,q}\,\delta_{i_3,s_F}$. La double somme s'effondre comme pour $M$ :
+\[
+\boxed{(S_{\partial l}^h)_{i,j} = \frac1c\,\homega_{i_1}\homega_{i_2}\,|J_{\partial l}(\hxi_{i_1,i_2,s_F})|\;\delta_{i_3,s_F}\,\delta_{i,j}.}
+\]
+L'intégrande ne contient aucune dérivée, donc le mécanisme d'effondrement est le même que pour $M_{i,j}$. La matrice élémentaire de bord est \textbf{strictement diagonale}, et ses seuls coefficients non nuls correspondent aux ddl de la face ($i_3=s_F$). Les autres faces se traitent de la même façon, en permutant les rôles des directions.
+
+\subsection{Assemblage global}
+
+\[
+S_{i,j} = \sum_{\partial l}\ \sum_{\substack{i',j'\,:\ \sigma(l,i')=i,\\ \hphantom{i',j'\,:\ }\sigma(l,j')=j}} (S_{\partial l}^h)_{i',j'}. \tag{1.12}
+\]
+On ne somme plus sur tous les éléments, mais sur les \textbf{faces de bord} $\partial l$, celles qui sont contenues dans la frontière absorbante. $l$ désigne alors l'élément auquel appartient la face. La convention d'assemblage est la même que pour $M$. Les éléments intérieurs ne contribuent pas : $S$ est diagonale, comme $M$, mais n'a de coefficients non nuls que pour les ddl situés sur la frontière absorbante.
+
+% ====================================================================
+\section{\texorpdfstring{Calcul de la matrice de raideur $R_{i,j}$}{Calcul de la matrice de raideur R\_ij}}
+\label{sec:R}
+% ====================================================================
+
+C'est le calcul le plus lourd : contrairement aux deux précédents, il ne conduit \textbf{pas} à une matrice diagonale.
+
+\subsection{Passage à l'élément de référence}
+
+\[
+(R_l^h)_{i,j} = \int_{K_l} \nabla\psi_i\cdot\nabla\psi_j \dd x = \int_{\hK} |\det J_l(\hx)|\,(\nabla\psi_i\cdot\nabla\psi_j)\big|_{x=T_l(\hx)}\dd\hx.
+\]
+
+\subsection{Transformation du produit scalaire}
+
+On utilise $\nabla\psi_i = J_l^{-T}\hnabla\hpsi_i$. Notons $\hat a_i := \hnabla\hpsi_i$ (vecteur colonne). Alors
+\[
+\nabla\psi_i\cdot\nabla\psi_j = (J_l^{-T}\hat a_i)^T(J_l^{-T}\hat a_j) = \hat a_i^T\,(J_l^{-T})^T\,J_l^{-T}\,\hat a_j=\hat a_i^T\,J_l^{-1}\,J_l^{-T}\,\hat a_j = \hnabla\hpsi_i\cdot\big(J_l^{-1}J_l^{-T}\big)\,\hnabla\hpsi_j.
+\]
+
+D'où,
+\[
+(R_l^h)_{i,j} = \int_{\hK} |\det J_l(\hx)|\;\hnabla\hpsi_i\cdot\big(J_l^{-1}J_l^{-T}\big)\,\hnabla\hpsi_j\,\dd\hx. \tag{1.13}
+\]
+
+\subsection{\texorpdfstring{Le tenseur métrique $A_l$}{Le tenseur métrique A\_l}}
+
+\[
+\boxed{A_l(\hx) = |\det J_l(\hx)|\,J_l^{-1}J_l^{-T} = |\det J_l(\hx)|\,\big(J_l^TJ_l\big)^{-1}}
+\]
+C'est une matrice $3\times3$ \textbf{symétrique définie positive}. Elle est symétrique car $(J_l^{-1}J_l^{-T})^T = J_l^{-1}J_l^{-T}$, et définie positive car $\xi^TA_l\xi=|\det J_l|\,\|J_l^{-T}\xi\|^2>0$ pour $\xi\ne0$. Ses 9 composantes $A_l^{km}$ ($k,m=1,2,3$) vérifient $A_l^{km}=A_l^{mk}$, ce qui laisse 6 composantes indépendantes.
+
+\begin{remarque}[Ordre des facteurs]
+L'ordre correct, imposé par la transformation du gradient, est $J_l^{-1}J_l^{-T}=(J_l^TJ_l)^{-1}$, et \textbf{non} $J_l^{-T}J_l^{-1}=(J_lJ_l^T)^{-1}$. Les deux matrices sont symétriques, mais elles sont différentes dès que $J_l$ n'est pas normale (élément déformé) : seule la première donne la bonne valeur de $\nabla\psi_i\cdot\nabla\psi_j$.
+\end{remarque}
+
+On adopte la convention
+\[
+\hnabla\hpsi_i\cdot A_l\,\hnabla\hpsi_j = \sum_{k=1}^3\sum_{m=1}^3 A_l^{km}\,\partial_{\hx_k}\hpsi_i\,\partial_{\hx_m}\hpsi_j ,
+\]
+c'est-à-dire que dans le terme $A_l^{km}$, $\hpsi_i$ est dérivée dans la direction $k$ et $\hpsi_j$ dans la direction $m$.
+
+\subsection{Dérivation du produit tensoriel}
+
+En dérivant (1.10) par rapport à $\hx_1$ (règle du produit : seul le facteur dérivé change) :
+\[
+\partial_{\hx_1}\hpsi_i = \hpsi'_{i_1}(\hx_1)\,\hpsi_{i_2}(\hx_2)\,\hpsi_{i_3}(\hx_3),
+\]
+et de façon analogue pour $\partial_{\hx_2}\hpsi_i$, $\partial_{\hx_3}\hpsi_i$ : la dérivée « se déplace » uniquement sur la composante correspondant à la direction dérivée.
+
+\subsection{Les 9 termes après quadrature}
+
+Après quadrature GL 3D (mêmes points et poids que pour $M$), chaque terme $A_l^{km}\,\partial_{\hx_k}\hpsi_i\,\partial_{\hx_m}\hpsi_j$ donne une somme triple, par exemple pour $k=m=1$ :
+\[
+\sum_{p,q,s} \homega_{p,q,s}\,A_l^{11}(\hxi_p,\hxi_q,\hxi_s)\,\hpsi'_{i_1}(\hxi_p)\hpsi_{i_2}(\hxi_q)\hpsi_{i_3}(\hxi_s)\;\hpsi'_{j_1}(\hxi_p)\hpsi_{j_2}(\hxi_q)\hpsi_{j_3}(\hxi_s).
+\]
+Les 8 autres termes correspondent aux 8 autres couples $(k,m)$ : les termes diagonaux $A_l^{22},A_l^{33}$, et les 6 termes croisés $A_l^{12},A_l^{21},A_l^{13},A_l^{31},A_l^{23},A_l^{32}$.
+
+\subsection{Simplification : directions « dérivées » et « non dérivées »}
+
+Le principe : sur une direction où le facteur est non dérivé ($\hpsi_{i_d}$), la propriété de Kronecker s'applique et la somme s'effondre ; sur une direction dérivée ($\hpsi'_{i_d}$), elle ne s'applique pas — \emph{sauf} si l'autre facteur, à la même direction, est lui non dérivé (auquel cas il fixe l'indice de sommation, « sauvant » la dérivée en l'évaluant à un point fixe).
+
+\paragraph{a) Terme diagonal $A_l^{11}$ (une direction dérivée, deux non dérivées).}
+\begin{itemize}
+\item Direction 2 ($q$) : $\hpsi_{i_2}(\hxi_q)\hpsi_{j_2}(\hxi_q)$, deux facteurs non dérivés $\Rightarrow$ Kronecker complet $\delta_{i_2,j_2}$, fixe $q=i_2$.
+\item Direction 3 ($s$) : de même $\Rightarrow \delta_{i_3,j_3}$, fixe $s=i_3$.
+\item Direction 1 ($p$) : $\hpsi'_{i_1}(\hxi_p)\hpsi'_{j_1}(\hxi_p)$, \textbf{deux facteurs dérivés} $\Rightarrow$ aucun Kronecker, \textbf{vraie somme résiduelle} sur $p$.
+\end{itemize}
+\[
+\Rightarrow\quad \sum_{p=1}^{r+1}\homega_{p,i_2,i_3}\,A_l^{11}(\hxi_p,\hxi_{i_2},\hxi_{i_3})\,\hpsi'_{i_1}(\hxi_p)\,\hpsi'_{j_1}(\hxi_p)\,\delta_{i_2,j_2}\delta_{i_3,j_3}.
+\]
+Par symétrie, $A_l^{22}$ et $A_l^{33}$ suivent le même schéma en permutant les rôles des directions.
+
+\paragraph{b) Terme croisé $A_l^{12}$ (deux directions dérivées, une non dérivée).} Ce terme vaut $A_l^{12}\,\partial_{\hx_1}\hpsi_i\,\partial_{\hx_2}\hpsi_j$.
+\begin{itemize}
+\item Direction 3 ($s$) : $\hpsi_{i_3}(\hxi_s)\hpsi_{j_3}(\hxi_s)$ non dérivés $\Rightarrow \delta_{i_3,j_3}$, fixe $s=i_3$.
+\item Direction 1 ($p$) : $\hpsi'_{i_1}(\hxi_p)\,\hpsi_{j_1}(\hxi_p)$ --- un dérivé, un non dérivé. Le facteur non dérivé $\hpsi_{j_1}(\hxi_p)=\delta_{j_1,p}$ fixe $p=j_1$ \textbf{sans annuler} le facteur dérivé, qui reste, évalué en $\hxi_{j_1}$.
+\item Direction 2 ($q$) : symétriquement, $\hpsi_{i_2}(\hxi_q)\hpsi'_{j_2}(\hxi_q)$ fixe $q=i_2$, laissant $\hpsi'_{j_2}(\hxi_{i_2})$.
+\end{itemize}
+\[
+\Rightarrow\quad \homega_{j_1,i_2,i_3}\,A_l^{12}(\hxi_{j_1},\hxi_{i_2},\hxi_{i_3})\,\hpsi'_{i_1}(\hxi_{j_1})\,\hpsi'_{j_2}(\hxi_{i_2})\,\delta_{i_3,j_3}.
+\]
+\textbf{Aucune somme résiduelle} ici : les deux directions dérivées sont chacune « sauvées » par le facteur non dérivé de l'autre indice. Les 5 autres termes croisés suivent le même schéma : pour $A_l^{km}$ ($k\ne m$), la direction $k$ est fixée par $\hpsi_{j_k}$, la direction $m$ par $\hpsi_{i_m}$, et la troisième direction porte un Kronecker complet.
+
+\subsection{Résultat final simplifié}
+
+\begin{align}
+(R_l^h)_{i,j} =\ & \sum_{p=1}^{r+1}\homega_{p,i_2,i_3}\,A_l^{11}(\hxi_p,\hxi_{i_2},\hxi_{i_3})\,\hpsi'_{i_1}(\hxi_p)\hpsi'_{j_1}(\hxi_p)\,\delta_{i_2,j_2}\delta_{i_3,j_3} \notag\\
++\ & \sum_{q=1}^{r+1}\homega_{i_1,q,i_3}\,A_l^{22}(\hxi_{i_1},\hxi_q,\hxi_{i_3})\,\hpsi'_{i_2}(\hxi_q)\hpsi'_{j_2}(\hxi_q)\,\delta_{i_1,j_1}\delta_{i_3,j_3} \notag\\
++\ & \sum_{s=1}^{r+1}\homega_{i_1,i_2,s}\,A_l^{33}(\hxi_{i_1},\hxi_{i_2},\hxi_s)\,\hpsi'_{i_3}(\hxi_s)\hpsi'_{j_3}(\hxi_s)\,\delta_{i_1,j_1}\delta_{i_2,j_2} \notag\\
++\ & \homega_{j_1,i_2,i_3}\,A_l^{12}(\hxi_{j_1},\hxi_{i_2},\hxi_{i_3})\,\hpsi'_{i_1}(\hxi_{j_1})\hpsi'_{j_2}(\hxi_{i_2})\,\delta_{i_3,j_3} \notag\\
++\ & \homega_{i_1,j_2,i_3}\,A_l^{21}(\hxi_{i_1},\hxi_{j_2},\hxi_{i_3})\,\hpsi'_{j_1}(\hxi_{i_1})\hpsi'_{i_2}(\hxi_{j_2})\,\delta_{i_3,j_3} \notag\\
++\ & \homega_{j_1,i_2,i_3}\,A_l^{13}(\hxi_{j_1},\hxi_{i_2},\hxi_{i_3})\,\hpsi'_{i_1}(\hxi_{j_1})\hpsi'_{j_3}(\hxi_{i_3})\,\delta_{i_2,j_2} \notag\\
++\ & \homega_{i_1,i_2,j_3}\,A_l^{31}(\hxi_{i_1},\hxi_{i_2},\hxi_{j_3})\,\hpsi'_{j_1}(\hxi_{i_1})\hpsi'_{i_3}(\hxi_{j_3})\,\delta_{i_2,j_2} \notag\\
++\ & \homega_{i_1,j_2,i_3}\,A_l^{23}(\hxi_{i_1},\hxi_{j_2},\hxi_{i_3})\,\hpsi'_{i_2}(\hxi_{j_2})\hpsi'_{j_3}(\hxi_{i_3})\,\delta_{i_1,j_1} \notag\\
++\ & \homega_{i_1,i_2,j_3}\,A_l^{32}(\hxi_{i_1},\hxi_{i_2},\hxi_{j_3})\,\hpsi'_{j_2}(\hxi_{i_2})\hpsi'_{i_3}(\hxi_{j_3})\,\delta_{i_1,j_1}, \notag
+\end{align}
+avec $A_l^{km}(\hx) = |\det J_l(\hx)|\,(J_l^{-1}J_l^{-T})_{km}$.
+
+\begin{remarque}
+La \textbf{forme} de cette expression coïncide avec celle du manuscrit. Comme $A_l$ est symétrique ($A_l^{km}=A_l^{mk}$), échanger les étiquettes $A_l^{km}\leftrightarrow A_l^{mk}$ des termes croisés ne change pas la valeur de $(R_l^h)_{i,j}$ ; les étiquettes ci-dessus sont celles qui respectent la convention $A_l^{km}\partial_{\hx_k}\hpsi_i\,\partial_{\hx_m}\hpsi_j$. La mécanique de simplification par quadrature (Kronecker sur les directions non dérivées, sommes résiduelles ou évaluations ponctuelles selon le cas) ne dépend pas de la formule précise de $A_l$ : il suffit de connaître ses valeurs aux points GL, qui doivent être calculées avec l'ordre $J_l^{-1}J_l^{-T}$. On en déduit aussi que $R_l^h$ est symétrique, comme attendu.
+\end{remarque}
+
+\subsection{\texorpdfstring{Pourquoi $R$ n'est pas diagonale}{Pourquoi R n'est pas diagonale}}
+
+Contrairement à $M_{i,j}$ (trois Kronecker complets $\Rightarrow$ diagonalité stricte), ici au maximum \textbf{deux} des trois directions portent un Kronecker complet. Il en reste toujours au moins une « libre » de toute contrainte $i=j$ : somme résiduelle pour les termes diagonaux de $A_l$, valeur fixée à un indice croisé pour les termes hors-diagonale. $R_{i,j}$ est donc non nulle pour de nombreux couples $i\ne j$. On distingue deux cas :
+\begin{itemize}
+\item les termes $A_l^{kk}$ portent deux Kronecker : ils couplent les ddl qui partagent \textbf{deux} des trois indices, c'est-à-dire qui sont alignés sur une même « ligne » de nœuds GL de l'élément ;
+\item les termes croisés $A_l^{km}$ ($k\ne m$) ne portent qu'\textbf{un} Kronecker : ils couplent les ddl qui ne partagent qu'\textbf{un} indice, c'est-à-dire qui sont situés dans un même « plan » de nœuds GL.
+\end{itemize}
+Les termes croisés sont nuls si $A_l$ est diagonale, ce qui est le cas pour un élément parallélépipédique rectangle aligné sur les axes. Le motif de couplage se réduit alors aux seules « lignes ». Pour un élément déformé, chaque ddl est couplé à tous les ddl des trois plans qui le contiennent.
+
+\subsection{Assemblage global et vecteur source}
+
+\[
+R_{i,j} = \sum_{l=1}^{N_{elem}}\ \sum_{\substack{i',j'\,:\ \sigma(l,i')=i,\\ \hphantom{i',j'\,:\ }\sigma(l,j')=j}} (R_l^h)_{i',j'}, \tag{1.14}
+\]
+avec la même convention d'assemblage que pour $M$, mais \textbf{sans} préservation de structure diagonale (il n'y en avait pas au départ) : $R$ est une matrice creuse, symétrique et semi-définie positive.
+
+Le vecteur source est plus simple, car il ne fait intervenir qu'une seule fonction de base au lieu d'un produit $\psi_i\psi_j$ :
+\[
+(F_l^h)_{j} = \int_{K_l} f\psi_j\dd x = \int_{\hK} |\det J_l(\hx)|\,(f\circ T_l)\,\hpsi_j\dd\hx, \qquad F_j = \sum_{l=1}^{N_{elem}}\ \sum_{j'\,:\ \sigma(l,j')=j} (F_l^h)_{j'}. \tag{1.15}
+\]
+
+% ====================================================================
+\section{\texorpdfstring{Discrétisation temporelle : le schéma \emph{leapfrog}}{Discrétisation temporelle : le schéma leapfrog}}
+\label{sec:leapfrog}
+% ====================================================================
+
+Après avoir obtenu le système semi-discret en espace (matrices $M$, $S$, $R$ et vecteur $F$), il reste à discrétiser la dérivée en \textbf{temps}. C'est l'objet de la section 1.2.2.2 du manuscrit.
+
+\subsection{Vecteur solution et rappel du système semi-discret}
+
+On regroupe les inconnues $u_i(t)$ dans un vecteur solution
+\[
+u(t) = \big[u_1(t),\dots,u_{N_x}(t)\big]^T,
+\]
+et on rappelle le système semi-discret obtenu en (1.4)--(1.7) (avec $S$ défini en (1.6), et $S=0$ pour Dirichlet ou Neumann homogènes) :
+\[
+M\,\frac{\partial^2 u(t)}{\partial t^2} + S\,\frac{\partial u(t)}{\partial t} + Ru(t) = F(t). \tag{1.17}
+\]
+C'est une équation différentielle ordinaire du \textbf{second ordre} en temps, à coefficients matriciels constants $M,S,R$ (indépendants du temps), qu'il faut maintenant discrétiser.
+
+\subsection{Principe du schéma leapfrog}
+
+Le schéma \emph{leapfrog} (« saute-mouton ») est une méthode explicite très utilisée pour les équations différentielles dépendant du temps, en particulier pour les phénomènes de propagation d'ondes et d'oscillations (dynamique des fluides, prévision météorologique). Son nom vient de la façon caractéristique dont les états successifs sont calculés en \textbf{« sautant »} par-dessus l'état courant : le futur $u(t+\Delta t)$ se déduit du passé $u(t-\Delta t)$ et du présent $u(t)$, sans jamais résoudre de système implicite complet --- d'où son \textbf{caractère explicite}, sa simplicité et son efficacité.
+
+\subsection{Approximation des dérivées par développement de Taylor}
+
+On considère un petit pas $\Delta t$ et on effectue un développement de Taylor de $u$ (supposée de classe $C^4$ en temps) autour de $t$, à l'ordre 3, en $t+\Delta t$ et $t-\Delta t$ :
+\[
+u(t+\Delta t) = u(t) + \Delta t\, u'(t) + \frac{\Delta t^2}{2}u''(t) + \frac{\Delta t^3}{6}u'''(t) + O(\Delta t^4),
+\]
+\[
+u(t-\Delta t) = u(t) - \Delta t\, u'(t) + \frac{\Delta t^2}{2}u''(t) - \frac{\Delta t^3}{6}u'''(t) + O(\Delta t^4).
+\]
+
+\paragraph{Dérivée première (différence centrée).} En soustrayant les deux développements, les termes pairs ($u(t)$, $u''(t)$) s'annulent :
+\[
+u(t+\Delta t) - u(t-\Delta t) = 2\Delta t\, u'(t) + \frac{\Delta t^3}{3}u'''(t) + O(\Delta t^4) = 2\Delta t\, u'(t) + O(\Delta t^3),
+\]
+d'où, en divisant par $2\Delta t$ (le reste $O(\Delta t^3)$ devient $O(\Delta t^2)$) :
+\[
+\frac{\partial u}{\partial t}(t) = \frac{u(t+\Delta t)-u(t-\Delta t)}{2\Delta t} + O(\Delta t^2), \qquad \text{plus précisément } -\frac{\Delta t^2}{6}u'''(t)+O(\Delta t^3). \tag{1.16a}
+\]
+
+\paragraph{Dérivée seconde (différence centrée).} En \textbf{additionnant} les deux développements, ce sont les termes impairs ($u'(t)$, $u'''(t)$) qui s'annulent :
+\[
+u(t+\Delta t) + u(t-\Delta t) = 2u(t) + \Delta t^2\, u''(t) + O(\Delta t^4),
+\]
+d'où, en divisant par $\Delta t^2$ (le reste $O(\Delta t^4)$ devient $O(\Delta t^2)$) :
+\[
+\frac{\partial^2 u}{\partial t^2}(t) = \frac{u(t+\Delta t) - 2u(t) + u(t-\Delta t)}{\Delta t^2} + O(\Delta t^2), \qquad \text{plus précisément } -\frac{\Delta t^2}{12}u^{(4)}(t)+O(\Delta t^4). \tag{1.16b}
+\]
+(Le terme en $\Delta t^2/12$ s'obtient en poussant le développement à l'ordre 4.)
+
+\begin{remarque}
+Ces deux approximations sont dites \textbf{centrées} : elles utilisent symétriquement un point futur et un point passé autour de $t$. Par symétrie, les termes d'ordre impair de l'erreur s'annulent, ce qui leur confère une erreur de troncature en $O(\Delta t^2)$ (précision d'\textbf{ordre 2}). Un schéma décentré (avant ou arrière) n'est que d'ordre 1, avec une erreur en $O(\Delta t)$.
+\end{remarque}
+
+\subsection{Discrétisation du système matriciel}
+
+On introduit une grille uniforme $t_1 < \cdots < t_{N_t}$ de $[0,T)$, avec pas constant $\Delta t := t_{n+1}-t_n$. On note $u^n := u(t_n)$. En substituant les approximations (1.16a)--(1.16b) dans (1.17) :
+\[
+M\,\frac{u^{n+1}-2u^n+u^{n-1}}{\Delta t^2} + S\,\frac{u^{n+1}-u^{n-1}}{2\Delta t} + Ru^n = F^n, \qquad \forall n = 2,\dots,N_t-1. \tag{1.18}
+\]
+
+\paragraph{Initialisation.} Le schéma est à deux pas : il faut connaître $u^1$ et $u^2$ pour démarrer. Avec $t_1=0$, on prend $u^1$ égal aux valeurs nodales de la condition initiale $u(\cdot,0)=u_0$, et on note $v^1$ celles de $\partial_t u(\cdot,0)=u_1$. On obtient $u^2$ par un développement de Taylor qui utilise l'équation (1.17) en $t_1$ pour exprimer $\ddot u(0)$ :
+\[
+u^2 = u^1 + \Delta t\, v^1 + \frac{\Delta t^2}{2}\,M^{-1}\big(F^1 - Ru^1 - Sv^1\big),
+\]
+ce qui préserve l'ordre 2 du schéma.
+
+\subsection{Résolution explicite : obtention de la formule de mise à jour (1.19)}
+
+L'objectif est d'isoler $u^{n+1}$ pour obtenir un schéma de marche en temps explicite. On multiplie (1.18) par $\Delta t^2$ :
+\[
+M\big(u^{n+1}-2u^n+u^{n-1}\big) + \frac{\Delta t}{2}\,S\big(u^{n+1}-u^{n-1}\big) + \Delta t^2\,Ru^n = \Delta t^2\,F^n.
+\]
+
+\paragraph{Regroupement par niveau temporel.} On développe et on regroupe les termes selon qu'ils multiplient $u^{n+1}$, $u^n$ ou $u^{n-1}$ :
+\[
+\underbrace{\Big(M+\frac{\Delta t}{2}S\Big)}_{\text{coefficient de } u^{n+1}} u^{n+1} \;-\; \underbrace{\big(2M-\Delta t^2 R\big)}_{\text{coefficient de } u^{n}} u^{n} \;+\; \underbrace{\Big(M-\frac{\Delta t}{2}S\Big)}_{\text{coefficient de } u^{n-1}} u^{n-1} = \Delta t^2 F^n.
+\]
+En isolant le terme en $u^{n+1}$ :
+\[
+\Big(M+\frac{\Delta t}{2}S\Big)u^{n+1} = \big(2M-\Delta t^2 R\big)u^n - \Big(M-\frac{\Delta t}{2}S\Big)u^{n-1} + \Delta t^2 F^n.
+\]
+En inversant la matrice $\big(M+\frac{\Delta t}{2}S\big)$ (supposée inversible), on obtient la formule de mise à jour explicite :
+\[
+\boxed{u^{n+1} = \Big(M+\frac{\Delta t}{2}S\Big)^{-1}\left[\big(2M-\Delta t^2 R\big)u^n - \Big(M-\frac{\Delta t}{2}S\Big)u^{n-1} + \Delta t^2 F^n\right].} \tag{1.19}
+\]
+
+\begin{remarque}[Pourquoi ce schéma reste peu coûteux malgré l'inversion apparente]
+La matrice $\big(M+\frac{\Delta t}{2}S\big)$ n'est \textbf{pas} un obstacle numérique : on a établi dans les sections précédentes que $M$ est \textbf{strictement diagonale} (Section sur $M_{i,j}$) et que $S$ l'est également, restreinte aux ddl de bord (Section sur $S_{i,j}$). La somme $M+\frac{\Delta t}{2}S$ est donc \textbf{elle aussi diagonale}, et son inversion se réduit à $N_x$ divisions scalaires indépendantes --- exactement comme pour $M$ seule. C'est précisément cette propriété qui rend le schéma leapfrog \textbf{explicite et peu coûteux} en SEM : à chaque pas de temps, le seul calcul matriciel non trivial est le produit matrice-vecteur creux $Ru^n$.
+\end{remarque}
+
+\subsection{Stabilité : condition CFL}
+
+Comme tout schéma explicite, le leapfrog n'est stable que si le pas de temps est assez petit (\textbf{stabilité conditionnelle}). Pour $S=0$, une analyse en modes propres de $M^{-1}R$ (dont les valeurs propres $\lambda$ sont réelles et positives, puisque $M$ est symétrique définie positive et $R$ symétrique semi-définie positive) montre que le schéma est stable si et seulement si
+\[
+\Delta t^2\,\lambda_{\max}\big(M^{-1}R\big) < 4, \qquad\text{soit}\qquad \Delta t < \frac{2}{\sqrt{\lambda_{\max}(M^{-1}R)}} .
+\]
+Avec la condition absorbante, le terme $S\dot u$ est discrétisé de façon centrée et $S$ est semi-définie positive. Un argument d'énergie montre alors que l'énergie discrète décroît sous la même condition : l'amortissement ne dégrade pas la stabilité. En pratique, $\lambda_{\max}$ est de l'ordre de $(c_{\max}/\Delta x_{\min})^2$, où $\Delta x_{\min}$ est la plus petite distance entre deux nœuds GL. Comme les points GL se resserrent près des extrémités, $\Delta x_{\min}\sim h/r^2$, d'où une condition du type
+\[
+\Delta t \le C_{\mathrm{CFL}}\,\frac{h}{c_{\max}\,r^2},
+\]
+où $h$ est la taille des éléments et $C_{\mathrm{CFL}}$ une constante qui dépend de la dimension et de la forme des éléments. Monter en ordre $r$ impose donc de réduire le pas de temps.
+
+\subsection{Adaptation selon la condition au bord}
+
+Le traitement du système (1.19) diffère légèrement selon la nature de la condition imposée sur $\partial\Omega$.
+
+\subsubsection{Condition absorbante (ABC)}
+
+Dans le cas d'une condition absorbante, $M_{i,j}$, $S_{i,j}$, $R_{i,j}$ et $F_j$ sont donnés respectivement par leurs formes assemblées (1.11), (1.12), (1.14) et (1.7) (i.e. (1.15)), et le schéma (1.19) s'applique \textbf{sans modification}.
+
+\subsubsection{Condition de Neumann homogène}
+
+Pour une condition de Neumann homogène, $M_{i,j}$, $R_{i,j}$ et $F_j$ restent donnés par (1.11), (1.14) et (1.7), mais la matrice de bord est \textbf{nulle} : $S=0$ (cohérent avec le cas trivial établi dans la section sur $S_{i,j}$). Le système (1.19) se simplifie alors considérablement.
+
+\paragraph{Détail de la simplification.} En posant $S=0$ dans (1.19) :
+\[
+u^{n+1} = M^{-1}\Big[\big(2M-\Delta t^2 R\big)u^n - Mu^{n-1} + \Delta t^2 F^n\Big] = 2u^n - \Delta t^2 M^{-1}Ru^n - u^{n-1} + \Delta t^2 M^{-1}F^n,
+\]
+soit, en factorisant :
+\[
+\boxed{u^{n+1} = 2u^n - u^{n-1} - \Delta t^2\,M^{-1}\big(Ru^n - F^n\big).} \tag{1.19$'$}
+\]
+Ce schéma ne requiert plus que l'inversion de $M$ seule (triviale, car diagonale) et un produit matrice-vecteur avec $R$.
+
+\subsubsection{Condition de Dirichlet homogène}
+
+De même, $M_{i,j}$ reste donné par (1.11) et $S_{i,j}=0$. En revanche, pour imposer explicitement $u=0$ sur $\partial\Omega$, on ne peut pas se contenter d'assembler $R$ et $F$ tels quels : il faut \textbf{modifier} ces objets pour forcer la condition de bord au niveau discret.
+
+\paragraph{\texorpdfstring{Construction de $R^{mod}$ et $F^{mod}$.}{Construction de R mod et F mod.}} On annule les \textbf{lignes} associées aux ddl de bord :
+\[
+R^{mod}_{i,j} = \begin{cases} R_{i,j} & \text{si } x_i \notin \partial\Omega \\ 0 & \text{si } x_i \in \partial\Omega \end{cases}\quad(\text{pour tout } j), \qquad
+F^{mod}_i = \begin{cases} F_i & \text{si } x_i \notin \partial\Omega \\ 0 & \text{si } x_i \in \partial\Omega \end{cases}.
+\]
+
+\begin{remarque}
+L'idée est simple : pour tout ddl $x_i$ situé sur le bord $\partial\Omega$, on annule la ligne $i$ de $R$ et l'entrée $i$ de $F$. La formule de mise à jour (1.19$'$) donne alors, pour ce ddl, $u^{n+1}_i = 2u^n_i - u^{n-1}_i$ : la contribution de $R$ et $F$ a disparu. Si $u^1_i=u^2_i=0$, c'est-à-dire si la position initiale \textbf{et} la vitesse initiale sont nulles au bord, on en déduit par récurrence $u^n_i=0$ pour tout $n$. Les colonnes de $R$ associées aux ddl de bord peuvent être conservées : elles multiplient des valeurs $u^n_j$ nulles et ne contribuent donc pas. De façon équivalente, on peut simplement retirer les ddl de bord du système, ce qui revient à travailler dans $H^1_0(\Omega)$. C'est une manière discrète et directe d'imposer une contrainte essentielle (Dirichlet), par opposition à la condition de Neumann qui, elle, est \textbf{naturelle} (automatiquement satisfaite par la forme faible, sans modification de $R$ ou $F$).
+\end{remarque}
+
+Le système résultant est alors :
+\[
+\boxed{u^{n+1} = 2u^n - u^{n-1} - \Delta t^2\,M^{-1}\big(R^{mod}u^n - F^{mod,n}\big).} \tag{1.19$''$}
+\]
+
+\begin{remarque}
+Par souci de simplification, le manuscrit conserve les notations $R$ et $F$ même dans le cas Dirichlet, en sous-entendant qu'il s'agit de leurs versions modifiées $R^{mod}$, $F^{mod}$.
+\end{remarque}
+
+\subsection{Synthèse du schéma temporel}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{@{}p{2.9cm}p{2.6cm}p{3.1cm}p{6.0cm}@{}}
+\toprule
+\textbf{Condition au bord} & \textbf{Matrice $S$} & \textbf{Formule de mise à jour} & \textbf{Inversion requise} \\
+\midrule
+Absorbante (ABC) & $S\ne 0$, diagonale & (1.19) & $\big(M+\tfrac{\Delta t}{2}S\big)^{-1}$, diagonale \\
+Neumann & $S=0$ & (1.19$'$) & $M^{-1}$, diagonale \\
+Dirichlet homogène & $S=0$ & (1.19$''$) & $M^{-1}$, diagonale, avec $R^{mod},F^{mod}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Dans les trois cas, la structure diagonale de $M$ (et de $S$ le cas échéant), héritée directement de la construction SEM détaillée dans les sections précédentes, garantit que chaque pas de temps se réduit à : (i) un produit matrice-vecteur creux avec $R$ (ou $R^{mod}$), et (ii) une simple division composante par composante --- sans jamais résoudre de système linéaire dense. La contrepartie est la condition CFL, qui borne le pas de temps. C'est cette combinaison (matrice de masse diagonale + schéma explicite centré) qui rend la méthode SEM particulièrement efficace pour la simulation d'ondes à grande échelle.
+
+% ====================================================================
+\section{Synthèse et implications numériques}
+% ====================================================================
+
+\begin{center}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{@{}p{2.4cm}p{3.4cm}p{4.6cm}p{4.2cm}@{}}
+\toprule
+\textbf{Matrice} & \textbf{Facteur temporel factorisé} & \textbf{Structure} & \textbf{Coût de calcul} \\
+\midrule
+Masse $M$ & $\ddot u_i(t)$ & Diagonale stricte & $O(N_x)$ (vecteur) \\
+Bord $S$ & $\dot u_i(t)$ & Diagonale, non nulle au bord seulement & $O(N_{\partial\Omega})$ \\
+Raideur $R$ & $u_i(t)$ & Creuse, symétrique, non diagonale & Matrice creuse générale \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Mécanisme unificateur de la discrétisation spatiale.} Dans les trois cas, le calcul suit la même trame : (i) changement de variable vers l'élément de référence via $T_l$ et $J_l$ ; (ii) application de la quadrature de Gauss-Lobatto aux \textbf{mêmes points} que ceux d'interpolation ; (iii) exploitation de la propriété d'interpolation $\hpsi_i(\hxi^{(j)})=\delta_{i,j}$ pour effondrer les sommes. La différence structurelle entre $M$, $S$ (diagonales) et $R$ (non diagonale) tient uniquement à la \textbf{présence de dérivées} dans l'intégrande de $R$ : une dérivée de fonction de Lagrange évaluée en un nœud GL n'hérite pas de la propriété d'interpolation de la fonction elle-même.
+
+\paragraph{Bilan de la chaîne complète espace + temps.} La discrétisation spatiale aboutit au système semi-discret
+\[
+M\ddot u(t) + S\dot u(t) + Ru(t) = F(t),
+\]
+que la Section~\ref{sec:leapfrog} discrétise ensuite en temps via le schéma \emph{leapfrog}, pour obtenir la formule de mise à jour explicite (1.19). Le tableau ci-dessous résume comment la structure algébrique de $M$, $S$ et $R$, établie dans les sections précédentes, se répercute directement sur le coût de chaque pas de temps :
+
+\begin{center}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{@{}p{4.6cm}p{10.6cm}@{}}
+\toprule
+\textbf{Étape du pas de temps} & \textbf{Coût, grâce à la structure spatiale} \\
+\midrule
+Inversion de $M+\tfrac{\Delta t}{2}S$ (ou $M$ seule) & Triviale : $O(N_x)$, car $M$ et $S$ sont diagonales (Sections sur $M_{i,j}$ et $S_{i,j}$) \\
+Produit $Ru^n$ & Seule opération non triviale : produit matrice creuse--vecteur, coût proportionnel au nombre de coefficients non nuls de $R$ (Section sur $R_{i,j}$) ; en pratique on l'évalue souvent élément par élément sans assembler $R$ \\
+Mise à jour $u^{n+1}$ & Combinaison linéaire explicite de $u^n$, $u^{n-1}$ et $F^n$, sans résolution de système dense, sous la condition CFL \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Conclusion générale.} C'est cette combinaison --- une matrice de masse (et de bord) diagonale héritée du choix des points de Gauss-Lobatto comme points d'interpolation \emph{et} de quadrature, associée à un schéma temporel explicite centré --- qui rend la méthode des éléments spectraux particulièrement compétitive pour la simulation d'ondes à grande échelle, en évitant à chaque pas de temps toute résolution de système linéaire dense : seul le produit creux $Ru^n$ (ou $R^{mod}u^n$ selon la condition au bord) domine le coût de calcul.
+
+\vspace{1cm}
+\hrule
+\vspace{0.3cm}
+{\small \textit{Document rédigé à partir du manuscrit de Julien Besset tout en rajoutant certaines précisions et remarques. Toutes les équations numérotées (1.2) à (1.19) font référence à la numérotation originale du manuscrit.}}
+
+\end{document}

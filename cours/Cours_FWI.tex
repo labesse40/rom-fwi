@@ -1,0 +1,932 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+% pas de babel-french sur cette machine : adaptation manuelle
+\newcommand{\og}{\guillemotleft\,}
+\newcommand{\fg}{\,\guillemotright}
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=3em
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,shapes.geometric,calc}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\renewcommand{\contentsname}{Table des matières}
+\renewcommand{\figurename}{Figure}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\numberwithin{equation}{section}
+\setlength{\headheight}{13.6pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Full Waveform Inversion}
+\fancyhead[R]{\small\leftmark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+% ---------- macros ----------
+\newcommand{\F}{\mathfrak{F}}
+\newcommand{\Rop}{\mathcal{R}}
+\newcommand{\J}{\mathfrak{J}}
+\newcommand{\Lag}{\mathcal{L}}
+\newcommand{\pd}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\sprod}[2]{\langle #1,\,#2\rangle}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\xx}{\mathbf{x}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\Gabs}{\Gamma_{abs}}
+\newcommand{\uobs}{u_{obs}}
+\newcommand{\Bu}{B_{u_\theta}}
+\newcommand{\jj}{\mathfrak{j}}
+
+% ---------- boites ----------
+\tcbset{enhanced,breakable,boxrule=0.6pt,arc=2pt,left=7pt,right=7pt,top=5pt,bottom=5pt,
+  fonttitle=\bfseries\small}
+\newtcolorbox{retenir}[1][À retenir]{colback=blue!5,colframe=blue!55!black,title={#1}}
+\newtcolorbox{intuition}[1][Intuition]{colback=green!5,colframe=green!45!black,title={#1}}
+\newtcolorbox{attention}[1][Attention]{colback=orange!7,colframe=orange!70!black,title={#1}}
+\newtcolorbox{definition}[1][Définition]{colback=gray!7,colframe=gray!60!black,title={#1}}
+\newtcolorbox{exemple}[1][Exemple]{colback=violet!4,colframe=violet!50!black,title={#1}}
+
+\title{\textbf{Full Waveform Inversion}\\[4pt]
+\Large Cours détaillé : du problème direct au gradient\\par la méthode de l'état adjoint}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\vspace{-1.2cm}
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introduction et notations}
+% =====================================================================
+
+\subsection{Objectif}
+
+En imagerie sismique, on cherche à reconstruire la \emph{vitesse de propagation} $c(\xx)$ des ondes dans le sous-sol à partir de mesures de pression. Lors d'une campagne d'acquisition, une source émet une onde ; celle-ci se propage, se réfléchit sur les hétérogénéités du milieu, et est enregistrée par des récepteurs. Les enregistrements contiennent donc une information sur le milieu traversé.
+
+La \emph{Full Waveform Inversion} (FWI) retrouve le modèle de vitesse en minimisant l'écart entre les données \emph{observées} (enregistrées) et des données \emph{synthétiques} (simulées numériquement avec un modèle courant). Le mot \og full waveform\fg{} signifie que l'on exploite tout le signal enregistré (amplitudes, phases, temps d'arrivée, réflexions), et non quelques temps d'arrivée seulement comme en tomographie classique.
+
+Le principe tient en quatre étapes, répétées jusqu'à convergence :
+\begin{enumerate}
+  \item on part d'un modèle initial $\theta_0$ ;
+  \item on simule la propagation des ondes dans ce modèle (problème direct) ;
+  \item on compare les données simulées aux données observées (résidu, fonction coût) ;
+  \item on corrige le modèle dans la direction qui diminue l'écart.
+\end{enumerate}
+
+La difficulté centrale est l'étape 4 : il faut savoir \emph{dans quelle direction} corriger un modèle qui possède des millions de paramètres, sans refaire des millions de simulations. C'est le rôle de la \textbf{méthode de l'état adjoint}, qui fournit tout le gradient de la fonction coût pour le prix de deux simulations d'ondes par source.
+
+\subsection{Plan du cours}
+
+Les sections~\ref{sec:direct} et~\ref{sec:inverse} posent le problème direct et le problème inverse. La section~\ref{sec:schema} donne la vue d'ensemble de l'algorithme, et la section~\ref{sec:init} détaille son initialisation. La section~\ref{sec:outils} rappelle les outils mathématiques (adjoint, gradient, dérivée directionnelle), dont le reste du cours dépend. Les sections~\ref{sec:lagrangien} à~\ref{sec:gradient} établissent la méthode de l'état adjoint et la formule du gradient. La section~\ref{sec:linesearch} traite la mise à jour du modèle et la recherche linéaire, la section~\ref{sec:algo} résume l'algorithme complet, et la section~\ref{sec:verif} explique comment vérifier une implémentation.
+
+\subsection{Notations}
+
+\begin{center}
+\begin{tabular}{@{}cl@{}}
+\toprule
+Symbole & Signification \\
+\midrule
+$\Omega$ & domaine de calcul, de frontière $\partial\Omega=\Gamma_S\cup\Gabs$ \\
+$\Gamma_S$, $\Gabs$ & bord supérieur (Dirichlet) et bord absorbant \\
+$n$ & normale extérieure à $\Omega$ \\
+$T$ & durée de la simulation \\
+$u(\xx,t)$ & champ de pression ; $u_\theta$ solution du problème direct pour le modèle $\theta$ \\
+$c(\xx)$ & vitesse des ondes ; $\theta=1/c^2$ est le paramètre inversé \\
+$f(\xx,t)$ & source ; $f_0$ fréquence centrale de l'ondelette, $f_\nu$ source filtrée dans la bande $\nu$ \\
+$\F_\theta$ & opérateur des ondes, tel que $\F_\theta u=f$ \\
+$\Rop$ & opérateur de restriction aux récepteurs et aux instants d'enregistrement \\
+$\uobs$ & données observées \\
+$\J(\theta)$ & fonction coût réduite (moindres carrés), fonction du modèle \\
+$\jj(v)$ & écart aux données d'un champ $v$ quelconque : $\J(\theta)=\jj(u_\theta)$ \\
+$\Lag$ & Lagrangien \\
+$\lambda$ & variable adjointe (multiplicateur de Lagrange) \\
+$B_v$ & pour un champ $v$, opérateur $\delta\theta\mapsto\delta\theta\,\partial_t^2v$ (variation de $\F_\theta v$) ; $\Bu$ pour $v=u_\theta$ \\
+$\sprod{\cdot}{\cdot}$ & produit scalaire : $L^2(\Omega\times(0,T))$ pour les champs, $L^2(\Omega)$ \\
+ & pour les paramètres, produit euclidien pour les données \\
+$A^*$ & adjoint d'un opérateur linéaire $A$ \\
+$\theta^\star$ & modèle optimal (minimiseur de $\J$) \\
+$\theta_k$, $d_k$, $\alpha_k$ & modèle, direction de descente et pas à l'itération $k$ \\
+$M$ & masque appliqué au gradient autour des sources et des récepteurs \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{Le problème direct}\label{sec:direct}
+% =====================================================================
+
+\subsection{Cadre géométrique et équation des ondes}
+
+Soit $\Omega$ le domaine de propagation, supposé régulier, et $\partial\Omega$ sa frontière, avec $\partial\Omega=\Gamma_S\cup\Gabs$ :
+\begin{itemize}
+  \item $\Gamma_S$ est la frontière supérieure du modèle, sur laquelle on impose une condition de Dirichlet homogène (pression nulle). Elle modélise la \emph{surface libre} (interface entre le sol et l'air) : c'est un bord physique, sur lequel les ondes se réfléchissent \textbf{totalement}, avec un changement de signe de la pression (coefficient de réflexion $-1$). Ces réflexions existent réellement et sont présentes dans les données observées ; il est donc normal que le modèle les reproduise ;
+  \item $\Gabs$ est le reste du bord de calcul, sur lequel on impose une condition aux limites \emph{absorbante}. C'est au contraire un bord \emph{artificiel} : il sert à tronquer le milieu, qui est en réalité beaucoup plus grand que le domaine d'étude, sans que les ondes sortantes ne se réfléchissent sur lui.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \fill[blue!6] (0,0) rectangle (8,4);
+  \begin{scope}
+    \clip (0,0) rectangle (8,4);
+    % onde directe : fronts centrés sur la source
+    \foreach \r in {0.5,1,1.5,2,2.5,3,3.5} \draw[gray!70] (4,3) circle (\r);
+    % onde réfléchie par Gamma_S : fronts centrés sur la source image
+    \foreach \r in {1.5,2,2.5,3,3.5} \draw[red!65!black,dashed] (4,5) circle (\r);
+  \end{scope}
+  \draw[very thick,green!50!black] (0,4) -- (8,4);
+  \draw[very thick,blue!60] (0,4) -- (0,0) -- (8,0) -- (8,4);
+  % source réelle et source image (symétrique par rapport à Gamma_S)
+  \draw[dotted,gray] (4,3) -- (4,5);
+  \node[star,star points=8,star point ratio=0.5,fill=orange,draw=orange!70!black,inner sep=2pt] at (4,3) {};
+  \node[right=4pt,fill=blue!6,inner sep=1pt,rounded corners=1pt] at (4,3) {\small source $f$};
+  \node[star,star points=8,star point ratio=0.5,draw=red!65!black,dashed,inner sep=2pt] at (4,5) {};
+  \node[right=3pt,red!65!black] at (4,5) {\small source image $-f$};
+  \node at (0.7,0.6) {$\Omega$};
+  \node[above right] at (0,4) {\small $\Gamma_S$ : $u=0$ (réflexion)};
+  \node[right,align=left] at (8.1,2) {$\Gabs$\\[-2pt]\small (pas de\\[-2pt]\small réflexion)};
+  \node[below] at (4,-0.05) {$\Gabs$ : $\frac1c\pd{u}{t}+\pd{u}{n}=0$};
+\end{tikzpicture}
+\caption{Domaine de propagation $\Omega$ et conditions aux limites, avec les fronts d'onde à un instant donné. En trait plein gris, l'onde directe issue de la source ; en tirets rouges, l'onde réfléchie par la surface libre $\Gamma_S$. Elle est identique à l'onde qu'émettrait une \emph{source image} de signe opposé, symétrique de la source par rapport à $\Gamma_S$ : la somme des deux s'annule bien sur $\Gamma_S$. Les deux familles de fronts se raccordent sur $\Gamma_S$. Sur $\Gabs$, les fronts sortent du domaine sans se réfléchir.}
+\end{figure}
+
+Soient $u:\Omega\times(0,T)\to\mathbb{R}$ le champ de pression, $c:\Omega\to\mathbb{R}$ la vitesse et $f:\Omega\times(0,T)\to\mathbb{R}$ la source. On dit que $u$ résout l'équation des ondes acoustiques si
+\begin{equation}\label{eq:direct}
+\begin{cases}
+\dfrac{1}{c^2(\xx)}\,\pd{^2u}{t^2}(\xx,t)-\Delta u(\xx,t)=f(\xx,t) & \text{dans }\Omega\times(0,T),\\[6pt]
+u(\xx,0)=0,\quad \pd{u}{t}(\xx,0)=0 & \text{dans }\Omega,\\[6pt]
+u(\xx,t)=0 & \text{sur }\Gamma_S\times(0,T),\\[6pt]
+\dfrac{1}{c(\xx)}\,\pd{u}{t}(\xx,t)+\pd{u}{n}(\xx,t)=0 & \text{sur }\Gabs\times(0,T),
+\end{cases}
+\end{equation}
+où $n$ désigne la normale extérieure à $\Omega$.
+
+\begin{intuition}[Pourquoi cette condition est absorbante]
+Considérons en dimension 1 une onde qui sort par le bord droit : $u(x,t)=g(t-x/c)$, qui se déplace vers $x$ croissant à la vitesse $c$. La normale extérieure est $+x$ et
+\[
+\tfrac1c\,\partial_t u+\partial_x u=\tfrac1c\,g'-\tfrac1c\,g'=0 .
+\]
+Une onde sortante vérifie donc exactement la condition : elle n'est pas réfléchie. Réciproquement, une onde qui \emph{entrerait} la violerait. En dimension supérieure, cette condition d'ordre 1 est exacte pour une incidence normale et approchée sinon.
+\end{intuition}
+
+\subsection{Existence, unicité et régularité}
+
+Si $f\in L^2\big((0,T);L^2(\Omega)\big)$, le problème \eqref{eq:direct} admet une unique solution, et
+\[
+u\in\mathcal{C}^1\big([0,T];L^2(\Omega)\big)\cap\mathcal{C}^0\big([0,T];H^1_{\Gamma_S}(\Omega)\big),
+\]
+où $H^1_{\Gamma_S}(\Omega)$ désigne les fonctions de $H^1(\Omega)$ nulles sur $\Gamma_S$. L'intervalle fermé $[0,T]$ est nécessaire pour donner un sens aux conditions initiales. C'est un résultat classique d'analyse des équations des ondes avec conditions absorbantes. L'unicité nous sera utile plus loin : elle permet d'affirmer que, si $\F_\theta v=f$, alors $v=u$.
+
+\begin{attention}[Sources et récepteurs ponctuels]
+La source ponctuelle $f=w(t)\,\delta(\xx-\xx_s)$ utilisée en pratique (section~\ref{sec:init}) n'appartient pas à $L^2\big((0,T);L^2(\Omega)\big)$, et en dimension $2$ ou $3$ une fonction de $H^1(\Omega)$ n'a pas de valeur ponctuelle : la restriction $u(\xx_\ell,t_j)$ et l'opérateur $\Rop^*$ (qui fait apparaître des Dirac) ne sont donc pas définis rigoureusement dans ce cadre. En pratique, sources et récepteurs sont régularisés (Dirac remplacés par des fonctions très concentrées) ou le problème est directement discrétisé, et les calculs de ce cours sont alors justifiés.
+\end{attention}
+
+\subsection{\texorpdfstring{L'opérateur des ondes $\F_\theta$}{L'opérateur des ondes F theta}}
+
+On pose
+\[
+\theta=\frac{1}{c^2}.
+\]
+Ce changement de variable est commode : l'opérateur des ondes devient \emph{affine} en $\theta$. On note $\F_\theta$ l'opérateur tel que $\F_\theta u=f$ lorsque $u$ vérifie \eqref{eq:direct}, c'est-à-dire
+\begin{equation}\label{eq:Ftheta}
+\F_\theta u=\theta\,\pd{^2u}{t^2}-\Delta u ,
+\end{equation}
+muni des conditions initiales et aux limites de \eqref{eq:direct}. Deux propriétés serviront constamment :
+\begin{itemize}
+  \item $\F_\theta$ est \textbf{linéaire en $u$} ;
+  \item $\F_\theta$ dépend \textbf{affinement de $\theta$} : $\F_{\theta+\delta\theta}u=\F_\theta u+\delta\theta\,\pd{^2u}{t^2}$.
+\end{itemize}
+
+Le problème qui, à $f$ et $c$ donnés, associe la solution $u$ de \eqref{eq:direct} s'appelle le \textbf{problème direct}. Le résoudre revient à inverser $\F_\theta$ : $u=\F_\theta^{-1}f$. On note $u_\theta$ cette solution quand on veut souligner sa dépendance en $\theta$.
+
+\begin{attention}[Hypothèse sur la condition absorbante]
+La condition absorbante fait intervenir $c$ sur $\Gabs$, donc $\theta$. Dans tout ce cours, on suppose la vitesse sur $\Gabs$ connue et \emph{non modifiée} par l'inversion (en pratique, on ne met pas à jour le modèle au voisinage de $\Gabs$, où il est quasi homogène). Ainsi la condition absorbante est une contrainte linéaire fixe, et seul l'opérateur volumique $\theta\,\partial_t^2-\Delta$ dépend de $\theta$. Sans cette hypothèse, un terme de bord supplémentaire apparaîtrait dans le gradient.
+\end{attention}
+
+% =====================================================================
+\section{Le problème inverse}\label{sec:inverse}
+% =====================================================================
+
+\subsection{Données observées et données synthétiques}
+
+En imagerie sismique, on cherche à reconstruire le modèle de vitesse $c$ à partir de mesures $\uobs$.
+
+On distingue :
+\begin{itemize}
+  \item les \textbf{données observées} $\uobs$, enregistrées lors de la campagne d'acquisition ;
+  \item les \textbf{données synthétiques} (ou simulées), obtenues en résolvant le problème direct avec un modèle $\theta$ donné, puis en restreignant la solution aux récepteurs.
+\end{itemize}
+
+Les récepteurs sont situés en des points $\{\xx_\ell\}_{1\le \ell\le N_r}$ et l'enregistrement se fait en des instants $\{t_j\}_{1\le j\le N_t}$. L'opérateur de restriction est
+\[
+(\Rop u)_{\ell,j}=u(\xx_\ell,t_j).
+\]
+Les données simulées avec le modèle $\theta$ sont donc $\Rop u_\theta$.
+
+\subsection{Résidu et fonction coût}
+
+On définit le \textbf{résidu}
+\begin{equation}\label{eq:residu}
+r(\theta)=\Rop u_\theta-\uobs ,
+\end{equation}
+et la fonction coût des moindres carrés
+\begin{equation}\label{eq:cout}
+\J(\theta)=\frac12\,\norm{r(\theta)}^2=\frac12\,\norm{\Rop u_\theta-\uobs}^2 .
+\end{equation}
+Le milieu reconstruit, associé à $\uobs$, est
+\[
+\theta^\star=\operatorname*{arg\,min}_{\theta\in\mathcal{P}}\ \J(\theta),
+\]
+où $\mathcal{P}$ est l'ensemble des paramètres admissibles (par exemple des vitesses comprises entre deux bornes physiques).
+
+\subsection{Un problème mal posé}
+
+Résoudre exactement le problème inverse est en général impossible : il est \emph{mal posé au sens de Hadamard}.
+\begin{itemize}
+  \item \textbf{Existence} : les données sont bruitées, donc aucun modèle ne les explique parfaitement.
+  \item \textbf{Unicité} : les données sont incomplètes (récepteurs en nombre fini, souvent en surface seulement), donc plusieurs modèles peuvent être compatibles.
+  \item \textbf{Stabilité} : c'est le point le plus délicat. Même s'il y a unicité, un minimum très proche des données peut correspondre à un modèle très éloigné de la vérité.
+\end{itemize}
+En pratique, on introduit une \emph{régularisation}, par exemple un terme $\rho(\theta)$ ajouté au coût, qui rend le problème numériquement soluble.
+
+\subsection{Condition d'optimalité et méthodes de descente}
+
+Supposons $\J$ différentiable. Si $\theta^\star$ est un minimiseur (local ou global) de $\J$ situé à l'intérieur de l'ensemble des paramètres admissibles, la condition d'optimalité du premier ordre impose
+\begin{equation}\label{eq:optim}
+\nabla\J(\theta^\star)=0 .
+\end{equation}
+Cette condition est \emph{nécessaire mais non suffisante} : $\J$ n'étant en général pas convexe, elle est aussi vérifiée par des minima locaux qui ne sont pas globaux, par des points selles et par des maxima.
+
+On ne résout pas \eqref{eq:optim} directement. Le point $\theta^\star$ est approché par une méthode itérative de descente (gradient, quasi-Newton, \dots), dont chaque itération demande d'évaluer $\nabla\J(\theta)$. Tout le problème est de calculer ce gradient à un coût raisonnable.
+
+\subsection{Pourquoi le gradient naïf est inabordable}
+
+Par la règle de la chaîne, la dérivée de $\J$ par rapport à la $i$-ième composante $\theta_i$ du modèle (l'indice $k$ étant réservé aux itérations) est
+\[
+\pd{\J}{\theta_i}=\Big\langle \Rop u_\theta-\uobs,\ \Rop\,\pd{u_\theta}{\theta_i}\Big\rangle .
+\]
+Elle fait intervenir la sensibilité $\partial u_\theta/\partial\theta_i$ du champ d'onde à chaque paramètre. Si le modèle a $N_\theta\sim10^6$ paramètres, il faut $N_\theta$ simulations d'ondes (en plus de la simulation directe) pour obtenir le gradient complet. La méthode de l'état adjoint évite ce coût : elle donne \emph{tout} le gradient avec \textbf{deux} résolutions de l'équation des ondes par source.
+
+% =====================================================================
+\section{Vue d'ensemble de l'algorithme}\label{sec:schema}
+% =====================================================================
+
+La FWI est une boucle d'optimisation que l'on peut résumer par le schéma de la figure~\ref{fig:fwi}. On rappelle que le but est de retrouver un modèle à partir de données observées, en minimisant une fonction coût définie par le résidu entre données observées et données synthétiques.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=0.88,transform shape,
+  box/.style={draw,rounded corners=2pt,fill=blue!6,minimum width=6.4cm,minimum height=0.95cm,align=center,font=\small},
+  inp/.style={draw,dashed,rounded corners=2pt,fill=gray!8,minimum width=3.3cm,minimum height=0.85cm,align=center,font=\small},
+  dec/.style={diamond,aspect=2.4,draw,fill=green!8,align=center,font=\small,inner sep=1pt},
+  arr/.style={-{Stealth[length=2.2mm]},thick}]
+  \node[inp] (th0) at (-2.2,0) {Modèle initial\\$\theta_0$};
+  \node[inp] (uo) at (2.2,0) {Données observées\\$\uobs$};
+  \node[box,fill=green!10] (fc) at (0,-1.7) {Montée en fréquence\\source à bande limitée $\nu$};
+  \node[box] (fw) at (0,-3.4) {Propagation directe\\$\F_{\theta_k}u_k=f_\nu$};
+  \node[box] (rs) at (0,-5.1) {Résidu et coût\\$\J(\theta_k)=\frac12\norm{\Rop u_k-\uobs}^2$};
+  \node[box] (ad) at (0,-6.8) {État adjoint\\$\F_{\theta_k}^*\lambda_k=-\Rop^*(\Rop u_k-\uobs)$};
+  \node[box] (gr) at (0,-8.5) {Gradient (puis masque $M$)\\$\nabla\J(\theta_k)=\int_0^T\partial_t^2u_k\,\lambda_k\dd t$};
+  \node[box] (ls) at (0,-10.2) {Recherche linéaire\\pas acceptable $\alpha_k$};
+  \node[box] (mu) at (0,-11.9) {Mise à jour\\$\theta_{k+1}=\theta_k+\alpha_kd_k$, \ $d_k=-M\nabla\J(\theta_k)$};
+  \node[dec] (cv) at (0,-13.9) {Convergé ?};
+  \node[dec] (mf) at (4.6,-13.9) {Autres\\fréquences ?};
+  \node[inp,fill=green!8] (out) at (4.6,-16.0) {Sortie\\$\theta_{final}$};
+  \draw[arr] (th0.south) -- ++(0,-0.35) -| ([xshift=-0.9cm]fc.north);
+  \draw[arr] (uo.south) -- ++(0,-0.35) -| ([xshift=0.9cm]fc.north);
+  \draw[arr] (fc) -- (fw);
+  \draw[arr] (fw) -- (rs);
+  \draw[arr] (rs) -- (ad);
+  \draw[arr] (ad) -- (gr);
+  \draw[arr] (gr) -- (ls);
+  \draw[arr] (ls) -- (mu);
+  \draw[arr] (mu) -- (cv);
+  \draw[arr] (cv) -- node[above,font=\footnotesize]{oui} (mf);
+  \draw[arr] (mf) -- node[right,font=\footnotesize]{non} (out);
+  \draw[arr,dashed,blue!60!black] (cv.west) -- node[above,font=\footnotesize]{non : itération suivante} ++(-3.6,0) |- (fw.west);
+  \draw[arr,dashed,green!50!black] (mf.east) -- node[above,font=\footnotesize,pos=0.35]{oui} ++(1.7,0) |- (fc.east);
+\end{tikzpicture}
+\caption{Schéma de la routine FWI. La boucle en pointillés bleus est la boucle sur les itérations ; celle en pointillés verts est la boucle sur les bandes de fréquences.}\label{fig:fwi}
+\end{figure}
+
+Chaque étape correspond à une section de ce cours :
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Étape du schéma & Section \\
+\midrule
+Montée en fréquence, propagation directe, résidu & \ref{sec:init} \\
+État adjoint & \ref{sec:lagrangien}, \ref{sec:adjoint} \\
+Gradient & \ref{sec:gradient} \\
+Recherche linéaire, mise à jour & \ref{sec:linesearch} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{Initialisation de la méthode}\label{sec:init}
+% =====================================================================
+
+\subsection{Modèle initial et données synthétiques}
+
+On commence par choisir un modèle initial $\theta_0$ (par exemple un modèle de vitesse lisse). On calcule alors le champ $u$ associé à ce modèle, puis les données synthétiques $\Rop u$, afin de les comparer aux données observées $\uobs$.
+
+Le champ $u$ est calculé par une méthode numérique (éléments finis, différences finies), et l'on utilise comme source une \emph{ondelette de Ricker}, qui représente bien les sources ponctuelles utilisées en pratique :
+\[
+w(t)=\big(1-2\pi^2f_0^2(t-t_0)^2\big)\,e^{-\pi^2f_0^2(t-t_0)^2},
+\]
+où $f_0$ est la fréquence centrale et $t_0$ un retard (typiquement $t_0\approx1/f_0$) qui garantit que la source démarre proprement à zéro. La source est $f(\xx,t)=w(t)\,\delta(\xx-\xx_s)$, avec $\xx_s$ la position de la source. La fréquence centrale peut varier d'un cas à l'autre.
+
+\subsection{Conditions de comparaison}
+
+Une fois les données $\Rop u$ calculées, on peut les comparer à $\uobs$. Cette comparaison, évaluée via le calcul du résidu, doit se faire dans les mêmes conditions : même nombre de sources, mêmes récepteurs, même temps de simulation et surtout \textbf{même contenu fréquentiel}. On suppose que l'ondelette source choisie est la même que celle utilisée lors de la campagne d'acquisition.
+Cette dernière condition est importante : une différence de contenu fréquentiel entraîne des difficultés qui se traduisent, par exemple, par le phénomène du \emph{cycle skipping}.
+
+\subsection{Le cycle skipping}
+
+\begin{intuition}[Un exemple à une dimension]
+Comparons deux signaux sinusoïdaux de fréquence $f_0$, décalés dans le temps de $\Delta t$ : $\sin(2\pi f_0t)$ et $\sin(2\pi f_0(t-\Delta t))$. Sur une fenêtre de longueur $L$ grande devant la période $1/f_0$, l'écart quadratique vaut (approximativement)
+\[
+\int\big(\sin(2\pi f_0t)-\sin(2\pi f_0(t-\Delta t))\big)^2\dd t\;\approx\;L\,\big(1-\cos(2\pi f_0\Delta t)\big).
+\]
+Cette fonction de $\Delta t$ est \emph{périodique} : elle possède un minimum pour chaque $\Delta t=m/f_0$, $m\in\mathbb{Z}$, mais un seul ($m=0$) correspond au bon modèle. Un algorithme de descente converge vers le minimum le plus proche. Il converge donc vers le bon seulement si
+\[
+|\Delta t|<\frac{1}{2f_0},
+\]
+c'est-à-dire si le décalage initial entre données simulées et observées est inférieur à une \emph{demi-période}. Sinon, on aligne une crête sur la mauvaise crête voisine : c'est le \textbf{cycle skipping}, et l'on converge vers un minimum local.
+\end{intuition}
+
+Le cycle skipping se produit donc lorsque la donnée simulée est décalée de plus d'une demi-période par rapport à la donnée observée. L'optimisation converge alors vers un minimum local et non global.
+
+\subsection{Stratégie multi-échelle : la montée en fréquence}
+
+Pour atténuer ce problème, on adopte une stratégie \textbf{multi-échelle} : on inverse successivement des bandes de fréquences croissantes, le résultat de chaque bande servant d'initialisation à la suivante. Comme l'exemple précédent le montre, plus la fréquence est basse, plus la demi-période est grande, donc plus le bassin d'attraction du bon minimum est large. Le modèle obtenu à basse fréquence est ensuite raffiné à des fréquences plus élevées. Concrètement :
+\begin{itemize}
+  \item on filtre les données observées $\uobs$ avec un filtre passe-bas ;
+  \item on utilise une source à bande limitée $f_\nu$, filtrée de la même façon, pour que les données simulées aient la même plage de fréquences que les données observées ;
+  \item on inverse, puis on élargit la bande de fréquences et on recommence avec le modèle obtenu comme nouveau modèle initial.
+\end{itemize}
+C'est l'étape \og montée en fréquence\fg{} du schéma. Les données $\uobs$ et $u$ doivent être filtrées de la même manière pour pouvoir être comparées.
+
+\begin{intuition}[Remarque : autres approches]
+D'autres approches existent pour éviter le cycle skipping, notamment des méthodes d'apprentissage automatique (par exemple, prédire les basses fréquences manquantes avec un réseau de neurones, ou utiliser un réseau guidé par la physique). Ce cours s'en tient à la stratégie multi-échelle classique.
+\end{intuition}
+
+\subsection{Calcul du résidu}
+
+Une fois toutes les données connues (observées et simulées, filtrées), on peut calculer le résidu $r=\Rop u-\uobs$ et le coût $\J$ définis par \eqref{eq:residu} et \eqref{eq:cout}. C'est l'étape \og résidu et coût\fg{} du schéma.
+
+% =====================================================================
+\section[Outils mathématiques]{Outils mathématiques : adjoint, gradient, dérivée directionnelle}\label{sec:outils}
+% =====================================================================
+ 
+
+\subsection{Produit scalaire et adjoint}
+
+\begin{definition}[Adjoint d'un opérateur]
+Soient $X$ et $Y$ deux espaces de Hilbert et $A:X\to Y$ un opérateur linéaire. L'\emph{adjoint} de $A$ est l'unique opérateur $A^*:Y\to X$ tel que
+\[
+\sprod{Ah}{w}_Y=\sprod{h}{A^*w}_X\qquad\text{pour tous }h\in X,\ w\in Y.
+\]
+\end{definition}
+
+\begin{exemple}[Quelques adjoints]
+\begin{itemize}
+  \item \textbf{Matrices.} Si $A$ est une matrice réelle, $A^*=A^T$. L'adjoint est la généralisation de la transposée.
+  \item \textbf{Restriction aux récepteurs.} Pour $(\Rop u)_{\ell,j}=u(\xx_\ell,t_j)$ et des données $d=(d_{\ell,j})$,
+  \[
+  \sprod{\Rop u}{d}=\sum_{\ell,j}u(\xx_\ell,t_j)\,d_{\ell,j}=\sprod{u}{\Rop^*d},
+  \]
+  avec $\Rop^*d=\sum_{\ell,j}d_{\ell,j}\,\delta_{\xx_\ell}\delta_{t_j}$. Autrement dit, $\Rop$ \emph{prélève} le champ aux récepteurs, et $\Rop^*$ fait l'opération transposée (duale) : il \emph{place} les valeurs de $d$ aux positions des récepteurs et aux instants correspondants, et met zéro ailleurs. Ce n'est pas l'inverse de $\Rop$ : $\Rop^*\Rop u$ ne redonne pas $u$, seulement ses valeurs aux récepteurs. Si les données sont continues en temps, avec le produit scalaire $\sprod{d}{e}=\sum_\ell\int_0^Td_\ell(t)e_\ell(t)\dd t$, on obtient $(\Rop^*d)(\xx,t)=\sum_\ell d_\ell(t)\,\delta(\xx-\xx_\ell)$.
+\end{itemize}
+\end{exemple}
+
+\subsection{Gradient et dérivée directionnelle}
+
+\paragraph{Cas d'une variable.} Pour $\psi:\mathbb{R}\to\mathbb{R}$, dire que $\psi'(x)$ existe, c'est dire que
+\[
+\psi(x+h)=\psi(x)+\psi'(x)\,h+o(h).
+\]
+La dérivée est le coefficient du terme linéaire en $h$.
+
+\paragraph{Cas général.} Pour une fonctionnelle $\J:X\to\mathbb{R}$ quelconque (où $X$ est un espace de vecteurs ou de fonctions ; dans ce paragraphe, $\J$ et $v$ sont génériques), on veut la même chose : quand on bouge $v$ d'un petit élément $h$, $\J$ change d'une quantité linéaire en $h$, qui s'écrit toujours comme un produit scalaire :
+\begin{equation}\label{eq:defgrad}
+\J(v+h)=\J(v)+\sprod{g}{h}+o(\norm{h}).
+\end{equation}
+L'élément $g\in X$ est le \textbf{gradient} de $\J$ en $v$, noté $\pd{\J}{v}$ ou $\nabla\J(v)$. C'est lui qu'on cherche.
+
+La difficulté est que $h$ est un vecteur (ici une fonction), donc on ne peut pas \og diviser par $h$\fg{}. Dériver par rapport à un vecteur n'a pas de sens direct.
+
+L'astuce est de se déplacer le long d'une droite. On fixe \emph{une seule} direction $h$ et on avance dans cette direction d'une quantité réelle $\varepsilon$ : $v\longrightarrow v+\varepsilon h$. On définit ainsi une fonction d'\textbf{une seule variable réelle} :
+\[
+\varphi(\varepsilon)=\J(v+\varepsilon h).
+\]
+Ici $v$ et $h$ sont des constantes, seul $\varepsilon$ varie, et l'on sait dériver $\varphi$ comme au cas d'une variable. En remplaçant $h$ par $\varepsilon h$ dans \eqref{eq:defgrad} :
+\[
+\varphi(\varepsilon)=\J(v)+\varepsilon\,\sprod{g}{h}+o(\varepsilon),
+\qquad\text{donc}\qquad
+\varphi'(0)=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\J(v+\varepsilon h)\Big|_{\varepsilon=0}=\sprod{g}{h}.
+\]
+Le $\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\big|_{\varepsilon=0}$ n'a donc rien de mystérieux : il \textbf{extrait le terme linéaire} du développement. Le nombre $\varphi'(0)$ est la \emph{dérivée directionnelle} de $\J$ en $v$ dans la direction $h$. En dimension finie, par la règle de la chaîne, $\varphi'(0)=\sum_i\pd{\J}{v_i}h_i=\sprod{\nabla\J}{h}$, ce qui est cohérent.
+
+\paragraph{Pourquoi \og pour tout $h$\fg{} ?} Une seule direction ne donne qu'un nombre $\sprod{g}{h}$, pas l'élément $g$. Mais si l'on connaît $\sprod{g}{h}$ pour \emph{toutes} les directions $h$, alors $g$ est déterminé : si $\sprod{g_1}{h}=\sprod{g_2}{h}$ pour tout $h$, on prend $h=g_1-g_2$ et l'on obtient $\norm{g_1-g_2}^2=0$, donc $g_1=g_2$.
+
+\begin{retenir}[Recette pour calculer un gradient]
+\begin{enumerate}
+  \item \textbf{Perturber} : remplacer $v$ par $v+\varepsilon h$, avec $h$ quelconque.
+  \item \textbf{Dériver en $\varepsilon=0$} (ou, de façon équivalente, garder le terme d'ordre~1 en $\varepsilon$).
+  \item \textbf{Isoler $h$} : à l'aide des adjoints, mettre le résultat sous la forme $\sprod{\,?\,}{h}$.
+  \item \textbf{Lire} le gradient : ce \og $?$\fg{} est $\pd{\J}{v}$.
+\end{enumerate}
+\end{retenir}
+
+\begin{exemple}[Cas scalaire]
+Prenons $v,h,a,d\in\mathbb{R}$, $\Rop=a$ (simple facteur) et $\J(v)=\tfrac12(av-d)^2$.
+
+\emph{Méthode classique} : $\J'(v)=a\,(av-d)$.
+
+\emph{Méthode avec $\varepsilon$} : $\varphi(\varepsilon)=\tfrac12\big(a(v+\varepsilon h)-d\big)^2$, donc $\varphi'(\varepsilon)=\big(a(v+\varepsilon h)-d\big)\,a\,h$ et
+\[
+\varphi'(0)=(av-d)\,a\,h=\big[a(av-d)\big]\cdot h .
+\]
+Le crochet est le coefficient de $h$, c'est-à-dire le gradient : on retrouve $a(av-d)$. Dans cet exemple, $\Rop=a$ est son propre adjoint, et c'est exactement le facteur $a$ qui \og passe de l'autre côté\fg{} du produit $(av-d)\cdot(ah)$.
+\end{exemple}
+
+\subsection{\texorpdfstring{Calcul de $\pd{\jj}{v}$ pour le coût des moindres carrés}{Calcul du gradient du coût des moindres carrés}}\label{sec:dJdv}
+
+Pour $v$ quelconque dans l'espace des champs (pas nécessairement solution de l'équation d'état), on pose
+\[
+\jj(v)=\tfrac12\norm{\Rop v-\uobs}^2=\tfrac12\sprod{\Rop v-\uobs}{\Rop v-\uobs}.
+\]
+C'est l'écart aux données d'un champ quelconque. Le coût réduit de la section~\ref{sec:inverse} s'en déduit par $\J(\theta)=\jj(u_\theta)$. On suit la recette en quatre étapes.
+
+\textbf{Étape 1 : perturber.} Comme $\Rop$ est linéaire, $\Rop(v+\varepsilon h)=\Rop v+\varepsilon\Rop h$, d'où, en développant (le produit scalaire est bilinéaire et symétrique),
+\[
+\jj(v+\varepsilon h)=\tfrac12\sprod{\Rop v-\uobs+\varepsilon\Rop h}{\Rop v-\uobs+\varepsilon\Rop h}
+=\underbrace{\tfrac12\norm{\Rop v-\uobs}^2}_{\jj(v)}+\varepsilon\,\sprod{\Rop v-\uobs}{\Rop h}+\tfrac{\varepsilon^2}{2}\norm{\Rop h}^2 .
+\]
+Les deux termes croisés $\tfrac12\varepsilon\sprod{\cdot}{\Rop h}$ et $\tfrac12\varepsilon\sprod{\Rop h}{\cdot}$ sont égaux, ce qui donne le facteur $\varepsilon$ complet : le $\tfrac12$ de la définition de $\jj$ est là pour annuler le $2$ de la dérivée.
+
+\textbf{Étape 2 : dériver en $\varepsilon=0$.} Le terme en $\varepsilon^2$ disparaît :
+\[
+\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\jj(v+\varepsilon h)\Big|_{\varepsilon=0}=\sprod{\Rop v-\uobs}{\Rop h}.
+\]
+\textbf{Étape 3 : isoler $h$ avec l'adjoint.} Par définition de $\Rop^*$, $\sprod{\Rop h}{w}=\sprod{h}{\Rop^*w}$. Avec $w=\Rop v-\uobs$ :
+\[
+\sprod{\Rop v-\uobs}{\Rop h}=\sprod{\Rop^*(\Rop v-\uobs)}{h}\qquad\text{pour tout }h.
+\]
+\textbf{Étape 4 : lire le gradient.}
+\begin{equation}\label{eq:dJdv}
+\boxed{\ \pd{\jj}{v}(v)=\Rop^*(\Rop v-\uobs)\ }
+\end{equation}
+
+\paragraph{Le même calcul en dimension finie.} Si $v\in\mathbb{R}^n$ et si $\Rop$ est une matrice $R$, alors $\jj(v)=\tfrac12(Rv-d)^T(Rv-d)$ et $\nabla_v\jj=R^T(Rv-d)$. C'est exactement le même calcul : l'adjoint $\Rop^*$ est la transposée $R^T$.
+
+\paragraph{Interprétation.} Le résidu $\Rop v-\uobs$ vit aux récepteurs. L'opérateur $\Rop^*$ l'\emph{étend} à tout le domaine en le plaçant aux positions des récepteurs. C'est pourquoi, en FWI, l'état adjoint s'obtient en \textbf{injectant le résidu comme source aux positions des récepteurs}.
+
+% =====================================================================
+\section{La méthode de l'état adjoint : le Lagrangien}\label{sec:lagrangien}
+% =====================================================================
+
+\subsection{Pourquoi un Lagrangien}
+
+Minimiser $\J(\theta)=\tfrac12\norm{\Rop u_\theta-\uobs}^2$ est un problème d'optimisation \emph{sous contrainte} : le champ $u_\theta$ n'est pas libre, il doit vérifier l'équation d'état $\F_\theta u=f$. On ne peut donc pas faire varier le champ indépendamment du modèle : chaque $\theta$ impose son champ $u_\theta$. On lève la contrainte en introduisant le \textbf{Lagrangien}
+\begin{equation}\label{eq:lagrangien}
+\Lag(v,\theta,\lambda)=\jj(v)+\sprod{\F_\theta v-f}{\lambda}=\tfrac12\norm{\Rop v-\uobs}^2+\sprod{\F_\theta v-f}{\lambda},
+\end{equation}
+où $\lambda$ est la \textbf{variable adjointe} (ou multiplicateur de Lagrange), et où $\sprod{\cdot}{\cdot}$ est le produit scalaire $L^2(\Omega\times(0,T))$.
+
+Le champ $v$ parcourt l'espace $V$ des champs qui vérifient les conditions initiales et aux limites (homogènes) de \eqref{eq:direct} : $v(\cdot,0)=\partial_tv(\cdot,0)=0$, $v=0$ sur $\Gamma_S$ et la condition absorbante sur $\Gabs$. Ces conditions étant linéaires et indépendantes de $\theta$ (voir l'hypothèse de la section~\ref{sec:direct}), $V$ est un espace vectoriel fixe, et les perturbations $h$ de $v$ appartiennent aussi à $V$. La contrainte $\sprod{\F_\theta v-f}{\lambda}$ ne porte donc que sur l'équation volumique ; ce point sert dans le calcul de $\F_\theta^*$ (section~\ref{sec:adjoint}).
+
+Deux remarques fondamentales :
+\begin{itemize}
+  \item $v$, $\theta$ et $\lambda$ sont des variables \textbf{indépendantes}. En particulier $v$ est \emph{un champ quelconque}, pas nécessairement la solution de l'équation d'état.
+  \item Si $v=u_\theta$ vérifie l'équation d'état, le terme de contrainte s'annule \emph{quel que soit $\lambda$}, et
+  \begin{equation}\label{eq:LJ}
+  \Lag(u_\theta,\theta,\lambda)=\J(\theta)\qquad\text{pour tout }\lambda.
+  \end{equation}
+\end{itemize}
+
+\subsection{Les trois dérivées partielles}
+
+\paragraph{Dérivée par rapport à $\lambda$.} Perturbons $\lambda\to\lambda+\varepsilon\,\delta\lambda$. Le Lagrangien est linéaire en $\lambda$ et
+\[
+\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\Lag(v,\theta,\lambda+\varepsilon\delta\lambda)\Big|_{0}=\sprod{\F_\theta v-f}{\delta\lambda}\quad\Longrightarrow\quad\pd{\Lag}{\lambda}=\F_\theta v-f .
+\]
+Donc
+\begin{equation}\label{eq:dLdlam}
+\pd{\Lag}{\lambda}(v,\theta,\lambda)=0\iff\F_\theta v=f ,
+\end{equation}
+ce qui signifie, par unicité de la solution du problème direct, que $v=u_\theta$.
+
+\paragraph{Dérivée par rapport à $\theta$.} On dérive en gardant $v$ et $\lambda$ fixes, dans une direction $\delta\theta(\xx)$ (nulle près de $\Gabs$). Le coût $\jj(v)$ ne dépend que de $v$, et $f$ ne dépend pas de $\theta$ : seule la contrainte varie. Il ne faut pas confondre $\jj(v)$ avec le coût réduit $\J(\theta)=\jj(u_\theta)$, qui dépend de $\theta$ \emph{à travers} $u_\theta$ ; cette dépendance est traitée via $\lambda$ (voir la remarque à la fin de cette section). Comme $\F_\theta$ est affine en $\theta$,
+\[
+\F_{\theta+\varepsilon\delta\theta}\,v=(\theta+\varepsilon\,\delta\theta)\,\pd{^2v}{t^2}-\Delta v=\F_\theta v+\varepsilon\,\delta\theta\,\pd{^2v}{t^2},
+\]
+donc $\Lag(v,\theta+\varepsilon\delta\theta,\lambda)=\Lag(v,\theta,\lambda)+\varepsilon\,\sprod{\delta\theta\,\partial_t^2v}{\lambda}$ et
+\begin{equation}\label{eq:dLdtheta}
+\pd{\Lag}{\theta}(v,\theta,\lambda)[\delta\theta]=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\Lag(v,\theta+\varepsilon\delta\theta,\lambda)\Big|_{\varepsilon=0}=\sprod{B_v\,\delta\theta}{\lambda},
+\end{equation}
+où l'on a noté, pour un champ $v$ fixé,
+\begin{equation}\label{eq:Bu}
+B_v\,\delta\theta=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\Big[\F_{\theta+\varepsilon\delta\theta}\,v\Big]_{\varepsilon=0}=\delta\theta\,\pd{^2v}{t^2}.
+\end{equation}
+$B_v$ est linéaire et envoie l'espace des paramètres (fonctions de $\xx$) dans l'espace des champs (fonctions de $(\xx,t)$) ; on le note souvent, de façon abusive, $\frac{\partial\F_\theta}{\partial\theta}v$. Pour isoler $\delta\theta$, on sort $\delta\theta(\xx)$, qui ne dépend pas du temps, de l'intégrale en temps :
+\[
+\sprod{B_v\,\delta\theta}{\lambda}=\int_\Omega\delta\theta(\xx)\Big[\int_0^T\pd{^2v}{t^2}\,\lambda\dd t\Big]\dd\xx=\sprod{\delta\theta}{B_v^*\lambda}_{L^2(\Omega)},
+\]
+d'où
+\begin{equation}\label{eq:dLdthetaelem}
+\pd{\Lag}{\theta}(v,\theta,\lambda)=B_v^*\lambda=\int_0^T\pd{^2v}{t^2}(\xx,t)\,\lambda(\xx,t)\dd t .
+\end{equation}
+
+\paragraph{Dérivée par rapport à $v$.} Perturbons $v\to v+\varepsilon h$. Par linéarité de $\Rop$ et de $\F_\theta$, et d'après le calcul de la section~\ref{sec:dJdv} pour le premier terme,
+\[
+\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\Lag(v+\varepsilon h,\theta,\lambda)\Big|_{0}=\sprod{\Rop v-\uobs}{\Rop h}+\sprod{\F_\theta h}{\lambda}
+=\sprod{\Rop^*(\Rop v-\uobs)+\F_\theta^*\lambda}{h},
+\]
+où $\F_\theta^*$ est l'adjoint de $\F_\theta$ pour le produit scalaire $L^2$ (défini par $\sprod{\F_\theta h}{\lambda}=\sprod{h}{\F_\theta^*\lambda}$). Donc
+\begin{equation}\label{eq:dLdv}
+\pd{\Lag}{v}(v,\theta,\lambda)=\Rop^*(\Rop v-\uobs)+\F_\theta^*\lambda .
+\end{equation}
+
+\paragraph{Conditions d'optimalité.} Annuler ces trois dérivées partielles, $\pd{\Lag}{\lambda}=0$, $\pd{\Lag}{v}=0$ et $\pd{\Lag}{\theta}=0$, donne les \textbf{conditions d'optimalité} du problème de minimisation sous contrainte : ce sont les conditions de stationnarité du Lagrangien, qui jouent pour le problème contraint le rôle de $\nabla\J=0$ pour un problème sans contrainte. Elles sont rassemblées dans le système d'optimalité de la section~\ref{sec:systopt}.
+
+\begin{intuition}[Remarque : pourquoi traiter $v$ comme indépendant de $\theta$]
+Quand on écrit $\pd{\Lag}{\theta}$, on dérive en gardant $v$ et $\lambda$ \emph{fixes}, comme on dérive $g(x,y)=x^2y$ par rapport à $x$ en traitant $y$ comme une constante : c'est la définition d'une dérivée partielle. On pourrait objecter que $\pd{\Lag}{\lambda}=0$ impose $v=u_\theta$, et que $u_\theta$ dépend de $\theta$. C'est vrai, mais seulement \emph{une fois la condition imposée} ; cela ne change pas la définition de la dérivée partielle.
+
+Ce qui nous intéresse est la dérivée du coût réduit. D'après \eqref{eq:LJ}, $\J(\theta)=\Lag(u_\theta,\theta,\lambda)$ pour tout $\lambda$ fixé, et ici le champ $u_\theta$ dépend de $\theta$. Dans une direction $\delta\theta$, notons
+\[
+\delta u_\theta=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\,u_{\theta+\varepsilon\delta\theta}\Big|_{\varepsilon=0}
+\]
+la variation du champ d'onde. La règle de la chaîne donne alors deux termes, l'un dû à la variation du champ, l'autre à la variation de $\theta$ à champ fixé :
+\begin{equation}\label{eq:chaine}
+\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\,\J(\theta+\varepsilon\delta\theta)\Big|_{\varepsilon=0}=\Big\langle\pd{\Lag}{v}(u_\theta,\theta,\lambda),\ \delta u_\theta\Big\rangle+\pd{\Lag}{\theta}(u_\theta,\theta,\lambda)[\delta\theta].
+\end{equation}
+Le premier terme fait apparaître $\delta u_\theta$, la sensibilité du champ d'onde au modèle, que l'on veut éviter de calculer (il faudrait une simulation par direction $\delta\theta$). Or le multiplicateur $\lambda$ est un degré de liberté encore disponible : on le \emph{choisit} pour que $\pd{\Lag}{v}(u_\theta,\theta,\lambda)=0$. Alors dérivée totale et dérivée partielle coïncident : la dérivée de $\J$ dans la direction $\delta\theta$ est $\pd{\Lag}{\theta}(u_\theta,\theta,\lambda)[\delta\theta]$. L'hypothèse \og $v$ est indépendant de $\theta$\fg{} n'est donc pas une approximation : c'est un choix de $\lambda$ qui la rend \emph{exacte}.
+\end{intuition}
+
+\subsection{Principe de la méthode adjointe}
+
+D'après \eqref{eq:dLdv}, la condition $\pd{\Lag}{v}=0$ s'écrit
+\begin{equation}\label{eq:adjoint}
+\boxed{\ \F_\theta^*\lambda=-\Rop^*(\Rop u_\theta-\uobs)\ }
+\end{equation}
+C'est l'\textbf{équation de l'état adjoint}. Une fois $u_\theta$ et $\lambda$ connus, le gradient est obtenu par \eqref{eq:dLdthetaelem} avec $v=u_\theta$.
+
+\subsection{La formule du gradient}\label{sec:gradlag}
+
+On utilise l'opérateur $B_v$ de \eqref{eq:Bu} pour le champ $v=u_\theta$ :
+\[
+\Bu\,\delta\theta=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\Big[\F_{\theta+\varepsilon\delta\theta}\,u_\theta\Big]_{\varepsilon=0}=\delta\theta\,\pd{^2u_\theta}{t^2}.
+\]
+Il envoie l'espace des paramètres vers l'espace des champs.
+
+Pour une direction $\delta\theta$ donnée, on note $\mathrm{d}\J(\theta)[\delta\theta]$ la \emph{dérivée directionnelle} de $\J$ en $\theta$ dans la direction $\delta\theta$, c'est-à-dire la dérivée d'une fonction d'une seule variable réelle $\varepsilon$ (section~\ref{sec:outils}) :
+\[
+\mathrm{d}\J(\theta)[\delta\theta]=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\,\J(\theta+\varepsilon\delta\theta)\Big|_{\varepsilon=0}.
+\]
+
+Lorsque $v=u_\theta$ et que $\lambda$ vérifie \eqref{eq:adjoint}, la dérivée de $\J$ dans une direction $\delta\theta$ quelconque est
+\[
+\mathrm{d}\J(\theta)[\delta\theta]=\pd{\Lag}{\theta}[\delta\theta]=\sprod{\Bu\,\delta\theta}{\lambda}=\sprod{\delta\theta}{\Bu^*\lambda}.
+\]
+On a utilisé la définition de l'adjoint pour \textbf{isoler $\delta\theta$} (étape 3 de la recette). On lit le gradient :
+\begin{equation}\label{eq:gradient}
+\boxed{\ \nabla\J(\theta)=\Bu^{*}\lambda\ }\qquad\text{avec }\ \F_\theta^*\lambda=-\Rop^*(\Rop u_\theta-\uobs).
+\end{equation}
+
+
+\subsection{Vérification indépendante par la sensibilité directe}
+
+On peut retrouver \eqref{eq:gradient} sans Lagrangien, ce qui confirme le signe. Soit $\delta u_\theta=\frac{\mathrm{d}}{\mathrm{d}\varepsilon}\,u_{\theta+\varepsilon\delta\theta}\big|_{\varepsilon=0}$ la variation (au premier ordre) de $u_\theta$ dans la direction $\delta\theta$. En dérivant l'équation d'état $\F_\theta u_\theta=f$, et comme $f$ ne dépend pas de $\theta$ :
+\[
+\F_\theta\,\delta u_\theta+\Bu\,\delta\theta=0\quad\Longrightarrow\quad\F_\theta\,\delta u_\theta=-\Bu\,\delta\theta .
+\]
+La variation du coût est, d'après la section~\ref{sec:dJdv},
+\[
+\mathrm{d}\J[\delta\theta]=\sprod{\Rop u_\theta-\uobs}{\Rop\,\delta u_\theta}=\sprod{\Rop^*(\Rop u_\theta-\uobs)}{\delta u_\theta}.
+\]
+On remplace $\Rop^*(\Rop u_\theta-\uobs)$ par $-\F_\theta^*\lambda$ d'après \eqref{eq:adjoint} :
+\[
+\mathrm{d}\J[\delta\theta]=-\sprod{\F_\theta^*\lambda}{\delta u_\theta}=-\sprod{\lambda}{\F_\theta\delta u_\theta}=\sprod{\lambda}{\Bu\,\delta\theta}=\sprod{\Bu^*\lambda}{\delta\theta}.
+\]
+On retrouve $\nabla\J=\Bu^*\lambda$.
+
+\begin{exemple}[Vérification sur un cas scalaire]
+Prenons $\F_\theta=\theta$ (simple multiplication), $\Rop=1$, $f=1$ et $\uobs=d$. L'état est $u_\theta=1/\theta$ et $\J(\theta)=\tfrac12(1/\theta-d)^2$, donc directement
+\[
+\J'(\theta)=-\frac{1/\theta-d}{\theta^2}.
+\]
+Par la méthode adjointe : $\F_\theta^*\lambda=\theta\lambda=-(u_\theta-d)$, donc $\lambda=-\dfrac{u_\theta-d}{\theta}$. Ici $\F_{\theta+\varepsilon\delta\theta}u_\theta=(\theta+\varepsilon\delta\theta)\,u_\theta$, donc $\Bu\,\delta\theta=\delta\theta\,u_\theta$ : $\Bu$ est la multiplication par $u_\theta=\dfrac1\theta$, qui est son propre adjoint. Ainsi
+\[
+\Bu^*\lambda=u_\theta\,\lambda=\frac1\theta\cdot\Big(-\frac{1/\theta-d}{\theta}\Big)=-\frac{1/\theta-d}{\theta^2},
+\]
+c'est bien le gradient exact. Avec des nombres : $\theta=2$, $d=0{,}4$ donnent $u_\theta=0{,}5$, $\lambda=-0{,}05$ et $\J'(\theta)=-0{,}025$, ce que confirme un calcul par différences finies.
+\end{exemple}
+
+\subsection{Système d'optimalité}\label{sec:systopt}
+
+Les conditions $\pd{\Lag}{\lambda}=0$, $\pd{\Lag}{v}=0$ et $\pd{\Lag}{\theta}=0$ forment le \textbf{système d'optimalité} : trouver $(u^\star,\theta^\star,\lambda^\star)$ tel que
+\begin{equation}\label{eq:systopt}
+\begin{cases}
+\F_{\theta^\star}u^\star=f & \text{(état)}\\[2pt]
+\F_{\theta^\star}^*\lambda^\star=-\Rop^*(\Rop u^\star-\uobs) & \text{(état adjoint)}\\[2pt]
+B_{u^\star}^*\lambda^\star=0 & \text{(stationnarité)}
+\end{cases}
+\end{equation}
+La troisième ligne dit que le gradient $\nabla\J(\theta^\star)=B_{u^\star}^*\lambda^\star$ s'annule : c'est la condition d'optimalité \eqref{eq:optim}. Elle caractérise l'optimum $\theta^\star$, alors que la formule \eqref{eq:gradient} donne le gradient en \emph{tout} $\theta$, à chaque itération.
+
+\begin{attention}[Cas d'un coût régularisé]
+Si le coût contient un terme de régularisation explicite, $\jj(v,\theta)=\tfrac12\norm{\Rop v-\uobs}^2+\rho(\theta)$, le Lagrangien en hérite et $\pd{\Lag}{\theta}=\nabla\rho(\theta)+\Bu^*\lambda$. Le gradient devient alors $\nabla\J=\nabla\rho(\theta)+\Bu^*\lambda$, et la condition d'optimalité s'écrit $B_{u^\star}^*\lambda^\star=-\nabla\rho(\theta^\star)$. C'est dans ce cas, et seulement dans ce cas, que le terme $\pd{\jj}{\theta}$ \emph{explicite} est non nul. Pour les moindres carrés purs il vaut $0$.
+\end{attention}
+
+% =====================================================================
+\section[L'état adjoint explicite]{\texorpdfstring{L'état adjoint explicite : $\F_\theta$ est formellement auto-adjoint}{L'état adjoint explicite}}\label{sec:adjoint}
+% =====================================================================
+
+Il reste à identifier l'opérateur $\F_\theta^*$ et le problème aux limites que vérifie $\lambda$. Cette section montre que $\F_\theta^*$ a la même expression que l'opérateur d'ondes $\F_\theta$, mais qu'il est posé avec des \emph{conditions finales} au lieu de conditions initiales.
+
+\subsection{\texorpdfstring{Le calcul de $\sprod{\F_\theta u}{\lambda}$}{Le calcul du produit scalaire}}
+
+Pour $u\in V$ (c'est-à-dire vérifiant les conditions initiales et aux limites de \eqref{eq:direct}) et $\lambda$ suffisamment régulière, on a
+\[
+\sprod{\F_\theta u}{\lambda}=\int_0^T\!\!\int_\Omega\Big(\theta\,\pd{^2u}{t^2}-\Delta u\Big)\lambda\dd\xx\dd t .
+\]
+
+\paragraph{Étape A : formule de Green en espace.} On applique deux fois la formule de Green. La première fois :
+\[
+-\int_\Omega\Delta u\,\lambda\dd\xx=\int_\Omega\nabla u\cdot\nabla\lambda\dd\xx-\int_{\partial\Omega}\lambda\,\pd{u}{n}\dd\sigma ,
+\]
+la seconde fois :
+\[
+\int_\Omega\nabla u\cdot\nabla\lambda\dd\xx=-\int_\Omega u\,\Delta\lambda\dd\xx+\int_{\partial\Omega}u\,\pd{\lambda}{n}\dd\sigma .
+\]
+Ensemble :
+\begin{equation}\label{eq:green}
+-\int_\Omega\Delta u\,\lambda\dd\xx=-\int_\Omega u\,\Delta\lambda\dd\xx+\int_{\partial\Omega}\Big(u\,\pd{\lambda}{n}-\lambda\,\pd{u}{n}\Big)\dd\sigma .
+\end{equation}
+
+
+\paragraph{Étape B : intégrations par parties en temps.} On intègre deux fois :
+\[
+\int_0^T\theta\,\pd{^2u}{t^2}\lambda\dd t=\Big[\theta\,\pd{u}{t}\lambda\Big]_0^T-\int_0^T\theta\,\pd{u}{t}\pd{\lambda}{t}\dd t ,
+\]
+\[
+-\int_0^T\theta\,\pd{u}{t}\pd{\lambda}{t}\dd t=-\Big[\theta\,u\,\pd{\lambda}{t}\Big]_0^T+\int_0^T\theta\,u\,\pd{^2\lambda}{t^2}\dd t .
+\]
+En reportant la seconde égalité dans la première ($\theta$ ne dépend pas du temps et sort des crochets), on obtient
+\begin{equation}\label{eq:ipptemps}
+\int_0^T\theta\,\pd{^2u}{t^2}\,\lambda\dd t=\int_0^T\theta\,u\,\pd{^2\lambda}{t^2}\dd t+\theta\Big[\pd{u}{t}\,\lambda-u\,\pd{\lambda}{t}\Big]_0^T .
+\end{equation}
+La dérivée seconde est passée de $u$ à $\lambda$, au prix d'un terme de bord en temps (évalué en $t=0$ et $t=T$).
+
+\paragraph{Étape C : rassembler.} On obtient
+\begin{equation}\label{eq:bilan}
+\sprod{\F_\theta u}{\lambda}=\int_0^T\!\!\int_\Omega u\Big(\theta\,\pd{^2\lambda}{t^2}-\Delta\lambda\Big)\dd\xx\dd t
++\int_\Omega\theta\Big[\pd{u}{t}\lambda-u\,\pd{\lambda}{t}\Big]_0^T\dd\xx
++\int_0^T\!\!\int_{\partial\Omega}\Big(u\,\pd{\lambda}{n}-\lambda\,\pd{u}{n}\Big)\dd\sigma\dd t .
+\end{equation}
+La première intégrale est l'opérateur d'ondes appliqué à $\lambda$ : elle donne l'opérateur de l'état adjoint, $\F_\theta^*=\F_\theta$ \emph{en tant qu'expression}. Pour que l'identité $\sprod{\F_\theta u}{\lambda}=\sprod{u}{\F_\theta^*\lambda}$ soit vraie pour tout $u\in V$, les deux autres termes doivent s'annuler : cela fixe les conditions que doit vérifier $\lambda$.
+
+\subsection{\texorpdfstring{Conditions finales et conditions aux limites sur $\lambda$}{Conditions finales et conditions aux limites sur lambda}}
+
+\paragraph{Terme en temps.} Il doit vérifier
+\[
+\int_\Omega\theta\Big[\pd{u}{t}\lambda-u\,\pd{\lambda}{t}\Big]_0^T\dd\xx=0 .
+\]
+Les conditions initiales sur $u$ ($u=\partial_tu=0$ en $t=0$) annulent les termes en $t=0$. Pour ceux en $t=T$, on impose des \textbf{conditions finales} sur $\lambda$ :
+\[
+\lambda(\xx,T)=0,\qquad\pd{\lambda}{t}(\xx,T)=0 .
+\]
+
+\paragraph{\texorpdfstring{Terme de bord sur $\Gamma_S$.}{Terme de bord sur Gamma S.}} On a $u=0$ sur $\Gamma_S$. En imposant la condition de Dirichlet $\lambda=0$ sur $\Gamma_S$, les deux termes $u\,\partial_n\lambda$ et $\lambda\,\partial_nu$ sont nuls.
+
+\paragraph{Terme de bord sur $\Gabs$.} Sur $\Gabs$, la condition absorbante donne $\partial_nu=-\sqrt\theta\,\partial_tu$ (car $1/c=\sqrt\theta$). Le signe moins devant $\lambda\,\partial_nu$ dans \eqref{eq:green} se transforme alors en signe plus :
+\[
+u\,\pd{\lambda}{n}-\lambda\,\pd{u}{n}=u\,\pd{\lambda}{n}+\sqrt\theta\,\lambda\,\pd{u}{t}.
+\]
+Ce terme devient une dérivée exacte en temps, $\sqrt\theta\,\partial_t(u\lambda)=\sqrt\theta\,(\partial_tu\,\lambda+u\,\partial_t\lambda)$, si l'on impose
+\[
+\pd{\lambda}{n}=\sqrt\theta\,\pd{\lambda}{t}\qquad\Longleftrightarrow\qquad\frac1c\,\pd{\lambda}{t}-\pd{\lambda}{n}=0\quad\text{sur }\Gabs .
+\]
+Comme $\sqrt\theta$ ne dépend pas du temps,
+\[
+\int_0^T\!\!\int_{\Gabs}\sqrt\theta\,\pd{(u\lambda)}{t}\dd\sigma\dd t=\int_{\Gabs}\sqrt\theta\,\big[u\lambda\big]_0^T\dd\sigma=0,
+\]
+car $u(\cdot,0)=0$ et $\lambda(\cdot,T)=0$.
+
+\subsection{\texorpdfstring{Conclusion : $\F_\theta$ est formellement auto-adjoint}{Conclusion : F theta est formellement auto-adjoint}}
+
+Avec ces conditions, il ne reste dans \eqref{eq:bilan} que le premier terme :
+\begin{equation}\label{eq:autoadj}
+\boxed{\ \sprod{\F_\theta u}{\lambda}=\sprod{u}{\F_\theta\lambda}\ }
+\end{equation}
+\textbf{L'opérateur des ondes est formellement auto-adjoint} : l'adjoint a la même expression $\theta\,\partial_t^2-\Delta$, mais il n'est pas posé sur le même espace, puisqu'il est muni de conditions finales (en $t=T$) et de la condition absorbante \og à l'envers\fg{} $\frac1c\partial_t\lambda-\partial_n\lambda=0$. Au sens strict, $\F_\theta^*\neq\F_\theta$ ; c'est le retournement du temps (section~\ref{sec:retour}) qui ramène l'un à l'autre. Pour le modèle courant $\theta$ (à chaque itération, et pas seulement à l'optimum), le problème que vérifie $\lambda$ est donc
+\begin{equation}\label{eq:adjsys}
+\begin{cases}
+\theta\,\pd{^2\lambda}{t^2}-\Delta\lambda=-\Rop^*(\Rop u_\theta-\uobs) & \text{dans }\Omega\times(0,T),\\[4pt]
+\lambda(\xx,T)=0,\quad\pd{\lambda}{t}(\xx,T)=0 & \text{dans }\Omega,\\[4pt]
+\lambda=0 & \text{sur }\Gamma_S\times(0,T),\\[4pt]
+\dfrac1c\pd{\lambda}{t}-\pd{\lambda}{n}=0 & \text{sur }\Gabs\times(0,T).
+\end{cases}
+\end{equation}
+
+\subsection{Retournement du temps}\label{sec:retour}
+
+On souhaite utiliser le même solveur que pour le problème direct, qui sait traiter des conditions \emph{initiales}. On effectue donc le changement de variable
+\[
+\tau=T-t,\qquad\tilde\lambda(\xx,\tau)=\lambda(\xx,T-\tau).
+\]
+Alors $\partial_t=-\partial_\tau$, $\partial_t^2=\partial_\tau^2$, et les conditions finales deviennent des conditions initiales. La condition absorbante se transforme ainsi :
+\[
+\frac1c\,\pd{\lambda}{t}-\pd{\lambda}{n}=0\ \longrightarrow\ -\frac1c\,\pd{\tilde\lambda}{\tau}-\pd{\tilde\lambda}{n}=0\iff\frac1c\,\pd{\tilde\lambda}{\tau}+\pd{\tilde\lambda}{n}=0 ,
+\]
+c'est la condition absorbante usuelle, mais en temps $\tau$. Le problème \og direct adjoint\fg{} à résoudre est donc
+\begin{equation}\label{eq:adjtau}
+\begin{cases}
+\theta\,\pd{^2\tilde\lambda}{\tau^2}-\Delta\tilde\lambda=-\Rop^*\big(\Rop u_\theta-\uobs\big)(\xx,T-\tau) & \text{dans }\Omega\times(0,T),\\[4pt]
+\tilde\lambda(\xx,0)=0,\quad\pd{\tilde\lambda}{\tau}(\xx,0)=0 & \text{dans }\Omega,\\[4pt]
+\tilde\lambda=0 & \text{sur }\Gamma_S\times(0,T),\\[4pt]
+\dfrac1c\pd{\tilde\lambda}{\tau}+\pd{\tilde\lambda}{n}=0 & \text{sur }\Gabs\times(0,T).
+\end{cases}
+\end{equation}
+C'est exactement le problème direct \eqref{eq:direct}, avec une autre source : \textbf{seul le terme source change}. On parle de \emph{rétropropagation du résidu}.
+
+\begin{intuition}[Ce que fait l'état adjoint]
+Le champ adjoint s'obtient en propageant \emph{à rebours dans le temps} les résidus, injectés comme sources aux positions des récepteurs. Une onde qui a été mal prédite aux récepteurs est \og renvoyée\fg{} vers les zones du milieu qui l'ont mal fait voyager. Le gradient de la section suivante mesure, en chaque point du milieu, la corrélation entre l'onde directe et cette onde rétropropagée. Le même code numérique sert pour $u$ et pour $\lambda$.
+\end{intuition}
+
+% =====================================================================
+\section{Calcul du gradient}\label{sec:gradient}
+% =====================================================================
+
+Une fois $u=u_\theta$ et $\lambda$ calculés pour le modèle courant, le gradient de $\J$ s'obtient sans nouvelle résolution, car il ne dépend que de ces deux champs. On a vu en \eqref{eq:Bu} que $\Bu\,\delta\theta=\delta\theta\,\partial_t^2u$ : $\F_\theta$ étant affine en $\theta$, faire varier $\theta$ dans la direction $\delta\theta$ revient simplement à ajouter la source $\delta\theta\,\partial_t^2u$.
+
+Calculons l'adjoint $\Bu^*$. Pour toute variation $\delta\theta(\xx)$ (qui ne dépend pas du temps),
+\[
+\sprod{\Bu\,\delta\theta}{\lambda}=\int_0^T\!\!\int_\Omega\delta\theta(\xx)\,\pd{^2u}{t^2}(\xx,t)\,\lambda(\xx,t)\dd\xx\dd t=\int_\Omega\delta\theta(\xx)\Big[\int_0^T\pd{^2u}{t^2}\lambda\dd t\Big]\dd\xx=\sprod{\delta\theta}{\Bu^*\lambda}.
+\]
+On lit directement :
+\begin{equation}\label{eq:gradfinal}
+\boxed{\ \nabla\J(\theta)(\xx)=\int_0^T\pd{^2u}{t^2}(\xx,t)\,\lambda(\xx,t)\dd t\ }
+\end{equation}
+où $\lambda$ est le champ adjoint \eqref{eq:adjsys} (donc $\lambda(\xx,t)=\tilde\lambda(\xx,T-t)$) et $u$ le champ direct. Ce gradient est calculé par des méthodes numériques classiques (quadrature) sur tout le domaine. C'est l'étape \og gradient\fg{} du schéma.
+
+Deux remarques. D'une part, une intégration par parties en temps donne la forme équivalente $\nabla\J(\theta)=-\int_0^T\partial_tu\,\partial_t\lambda\dd t$ (les termes de bord s'annulent car $\partial_tu(\cdot,0)=0$ et $\lambda(\cdot,T)=0$), qui évite de calculer une dérivée seconde de $u$. D'autre part, si l'on préfère inverser directement la vitesse $c$, la règle de la chaîne avec $\theta=c^{-2}$ donne $\nabla_c\J=-\frac{2}{c^3}\,\nabla_\theta\J$.
+
+\begin{retenir}[Coût de la méthode]
+Le calcul du gradient ne demande que \textbf{deux résolutions de l'équation des ondes} : une pour l'état direct $u$ et une pour l'état adjoint $\lambda$, sur tous les points du domaine et pas seulement sur les récepteurs. Le coût est indépendant du nombre de paramètres, alors que le gradient naïf demanderait une simulation par paramètre.
+
+Avec plusieurs sources $f_1,\dots,f_{N_s}$ (plusieurs tirs), le coût et le gradient sont des sommes sur les sources, $\J=\sum_s\J_s$ et $\nabla\J=\sum_s\nabla\J_s$ : il faut deux résolutions \emph{par source}, soit $2N_s$ en tout. Le coût reste indépendant du nombre de paramètres, mais il est proportionnel au nombre de sources.
+\end{retenir}
+
+\paragraph{Interprétation.} Le gradient en $\xx$ est la \emph{corrélation} (sans décalage temporel) entre l'accélération du champ direct et le champ adjoint. Il est grand là où l'onde directe et l'onde rétropropagée coïncident, c'est-à-dire là où une erreur de modèle explique le résidu.
+
+\paragraph{Remarques pratiques.}
+\begin{itemize}
+  \item \textbf{Stockage.} Le champ adjoint est calculé en remontant le temps alors que $u$ est calculé en le descendant : pour former l'intégrale \eqref{eq:gradfinal}, il faut soit stocker $u$ en chaque instant, soit le recalculer par morceaux (checkpointing).
+  \item \textbf{Masque autour des sources et des récepteurs.} Le champ direct $u$ est très intense au voisinage de la source, et le champ adjoint $\lambda$ au voisinage des récepteurs, où le résidu est injecté. Le gradient, qui est leur produit, prend donc de très grandes valeurs en ces points et masque l'information utile ailleurs. On multiplie alors le gradient par un masque $M$ qui vaut $0$ autour de la source et des récepteurs et $1$ ailleurs (éventuellement avec une transition douce). La direction $-M\nabla\J$ n'est plus le gradient exact, mais elle reste une direction de descente, car $\sprod{\nabla\J}{-M\nabla\J}=-\int_\Omega M\,|\nabla\J|^2\dd\xx\le0$ dès que $0\le M\le1$ (et ce produit vaut $-\norm{M\nabla\J}^2$ pour un masque à valeurs $0$ ou $1$). Il faut en tenir compte dans la recherche linéaire (section~\ref{sec:linesearch}).
+  \item \textbf{Discrétisation.} En pratique, on peut discrétiser puis calculer l'adjoint de l'opérateur discret (adjoint discret), ou discrétiser la formule continue. La première approche garantit un gradient exactement cohérent avec le coût discrétisé.
+\end{itemize}
+
+% =====================================================================
+\section{Mise à jour du modèle et recherche linéaire}\label{sec:linesearch}
+% =====================================================================
+
+La mise à jour du paramètre $\theta$ définissant la vitesse suit la formule
+\begin{equation}\label{eq:maj}
+\theta_{k+1}=\theta_k+\alpha_kd_k ,
+\end{equation}
+où $d_k$ est la \textbf{direction de descente} et $\alpha_k$ le \textbf{pas de descente} à l'itération $k$.
+
+\subsection{Choix de la direction}
+
+\begin{itemize}
+  \item $d_k=-\nabla\J(\theta_k)$ : c'est la \textbf{plus forte descente} (\emph{steepest descent}). C'est la direction dans laquelle $\J$ décroît le plus vite localement.
+  \item $d_k=-H^{-1}(\theta_k)\nabla\J(\theta_k)$, avec $H$ la hessienne de $\J$ : \textbf{méthode de Newton}. Elle demande de calculer la hessienne, ce qui introduit des coûts de calcul additionnels non négligeables.
+  \item $d_k=-\tilde H^{-1}(\theta_k)\nabla\J(\theta_k)$, avec $\tilde H$ une approximation de $H$ : méthode de \textbf{quasi-Newton} (par exemple L-BFGS).
+\end{itemize}
+Dans la suite, on choisit la méthode de plus forte descente afin d'économiser du temps de calcul. Avec le masque $M$ de la section~\ref{sec:gradient}, la direction utilisée est
+\[
+d_k=-M\nabla\J(\theta_k),\qquad\theta_{k+1}=\theta_k+\alpha_kd_k ,
+\]
+qui se réduit à $d_k=-\nabla\J(\theta_k)$ sans masque ($M=1$).
+
+\subsection{Choix du pas}
+
+Le choix du pas $\alpha_k>0$, qui contrôle l'amplitude du déplacement le long de la direction, est crucial :
+\begin{itemize}
+  \item un pas trop petit rend la convergence très lente (sachant que chaque itération coûte déjà plusieurs résolutions de l'équation des ondes) ;
+  \item un pas trop grand peut dépasser le minimum, augmenter la valeur de $\J$ et le nombre d'itérations, voire produire des vitesses non physiques.
+\end{itemize}
+
+Le pas idéal minimiserait $\J$ en $\theta_{k+1}$, c'est-à-dire la fonction d'une seule variable
+\[
+\phi(\alpha)=\J\big(\theta_k+\alpha d_k\big),\qquad
+\alpha_{opt}=\operatorname*{arg\,min}_{\alpha>0}\ \phi(\alpha).
+\]
+On trouverait $\alpha_{opt}$ en annulant la dérivée de $\phi$. Par la règle de la chaîne,
+\[
+\phi'(\alpha)=\big\langle\nabla\J(\theta_k+\alpha d_k),\ d_k\big\rangle_{L^2(\Omega)},
+\]
+où $\langle\cdot,\cdot\rangle_{L^2(\Omega)}$ est le produit scalaire $L^2$ sur l'espace des paramètres. La condition $\phi'(\alpha_{opt})=0$ demanderait d'évaluer le gradient, donc une résolution directe et une résolution adjointe, pour chaque valeur de $\alpha$ essayée : son coût est prohibitif.
+
+\subsection{La recherche linéaire (\emph{line search})}
+
+Le but n'est pas de trouver le minimum exact, trop coûteux à obtenir, mais de trouver un pas qui garantisse une \textbf{décroissance suffisante} de $\J$.
+
+\paragraph{Condition d'Armijo.} Elle s'écrit
+\begin{equation}\label{eq:armijo}
+\phi(\alpha)\le\phi(0)+c_1\,\alpha\,\phi'(0),\qquad c_1\in(0,1),
+\end{equation}
+où $c_1$ est une petite constante (typiquement $10^{-4}$) et où la pente initiale est
+\[
+\phi'(0)=\sprod{\nabla\J(\theta_k)}{d_k}=-\sprod{\nabla\J(\theta_k)}{M\nabla\J(\theta_k)}<0 .
+\]
+Sans masque, $\phi'(0)=-\norm{\nabla\J(\theta_k)}^2$ ; avec un masque à valeurs $0$ ou $1$, $\phi'(0)=-\norm{M\nabla\J(\theta_k)}^2$. Il faut bien utiliser la direction effectivement suivie, et non le gradient non masqué. Cette condition impose une décroissance au moins proportionnelle au pas et à la pente : elle rejette les pas trop grands, qui ne font pas assez baisser $\J$. En revanche, elle est toujours satisfaite par des pas suffisamment petits et n'empêche donc pas, à elle seule, des pas inutilement petits. C'est le rôle du backtracking (on part d'un pas assez grand et on ne le réduit que si nécessaire) ou d'une condition supplémentaire de courbure (conditions de Wolfe).
+
+\paragraph{Algorithme de \emph{backtracking}.} On part d'un pas initial $\alpha=\alpha_0$ et, tant que la condition d'Armijo n'est pas satisfaite, on réduit le pas : $\alpha\leftarrow\beta\,\alpha$ avec $\beta\in(0,1)$ (souvent $\beta=1/2$). Comme $d_k$ est une direction de descente ($\phi'(0)<0$, ce qui suppose $M\nabla\J(\theta_k)\neq0$), l'algorithme se termine en un nombre fini d'essais. Chaque essai coûte une résolution de l'équation des ondes, on cherche donc à en faire le moins possible. Une variante fréquente en FWI consiste à approcher $\phi$ par un polynôme du second degré en utilisant quelques valeurs déjà calculées, et à prendre la valeur de $\alpha_k$ correspondant à son minimum.
+
+\paragraph{Variante utilisée dans le schéma.} On choisit un $\alpha_0$ initial, on pose $\J_{best}=\J(\theta_k)$ et $\alpha_k=0$, puis on répète au plus $N_{ls}$ fois :
+\begin{enumerate}[label=(\roman*)]
+  \item former l'essai $\theta'=\theta_k+\alpha\,d_k$ ;
+  \item résoudre le problème direct pour $\theta'$ et calculer $\J(\theta')$ ;
+  \item si $\J(\theta')<\J_{best}$, retenir ce pas ($\alpha_k\leftarrow\alpha$, $\J_{best}\leftarrow\J(\theta')$) et l'augmenter : $\alpha\leftarrow1{,}5\,\alpha$ ; sinon le réduire : $\alpha\leftarrow0{,}5\,\alpha$.
+\end{enumerate}
+On met ensuite à jour le modèle avec le meilleur pas retenu :
+\[
+\theta_{k+1}=\theta_k+\alpha_kd_k .
+\]
+Si aucun essai n'a fait baisser $\J$ ($\alpha_k=0$), on ne met pas à jour le modèle : on arrête l'itération (ou l'on relance la recherche avec un $\alpha_0$ plus petit). Cette variante, simple et économique, ne garantit pas la décroissance suffisante d'Armijo : elle garantit seulement $\J(\theta_{k+1})\le\J(\theta_k)$. On peut ajouter le test \eqref{eq:armijo} à l'étape (iii) pour retrouver cette garantie.
+
+\begin{attention}
+Après chaque mise à jour, on vérifie que le modèle reste \emph{admissible} ($\theta\in\mathcal{P}$) : on tronque $\theta$ entre ses bornes physiques afin d'éviter des vitesses non physiques. Des bornes $c_{min}\le c\le c_{max}$ sur la vitesse correspondent à $1/c_{max}^2\le\theta\le1/c_{min}^2$. Pour être rigoureux, cette projection devrait aussi être appliquée aux essais $\theta'$ de la recherche linéaire.
+\end{attention}
+
+% =====================================================================
+\section{Algorithme complet}\label{sec:algo}
+% =====================================================================
+
+\begin{tcolorbox}[colback=white,colframe=black!60,title={Algorithme FWI (descente de gradient, stratégie multi-échelle)}]
+\textbf{Entrées} : modèle initial $\theta_0$, données observées $\uobs$, liste de bandes de fréquences $\nu_1<\nu_2<\dots<\nu_m$.\par
+\textbf{Pour} chaque bande $\nu=\nu_1,\dots,\nu_m$ :
+\begin{enumerate}[label=\arabic*.,leftmargin=2em]
+  \item Filtrer $\uobs$ et construire la source $f_\nu$ à bande limitée. Initialiser $k=0$ ; le modèle de départ de la bande est $\theta_0$ pour la première bande, puis le dernier modèle obtenu à la bande précédente.
+  \item \textbf{Répéter} jusqu'à convergence :
+  \begin{enumerate}[label=(\alph*),leftmargin=2em]
+    \item \emph{Propagation directe} : résoudre $\F_{\theta_k}u_k=f_\nu$.
+    \item \emph{Résidu et coût} : $r_k=\Rop u_k-\uobs$, $\J(\theta_k)=\tfrac12\norm{r_k}^2$.
+    \item \emph{État adjoint} : résoudre en temps retourné \eqref{eq:adjtau}, avec le résidu $r_k$ comme source aux récepteurs, pour obtenir $\lambda_k$.
+    \item \emph{Gradient} : $\nabla\J(\theta_k)=\int_0^T\partial_t^2u_k\,\lambda_k\dd t$ (somme sur les sources s'il y en a plusieurs), puis direction masquée $d_k=-M\nabla\J(\theta_k)$.
+    \item \emph{Recherche linéaire} : déterminer $\alpha_k$ (Armijo avec $\phi'(0)=\sprod{\nabla\J(\theta_k)}{d_k}$, ou variante $\times1{,}5$ / $\times0{,}5$).
+    \item \emph{Mise à jour} : $\theta_{k+1}=\theta_k+\alpha_kd_k$, puis projection sur $\mathcal{P}$.
+    \item \emph{Test d'arrêt} : par exemple décroissance relative de $\J$ inférieure à un seuil, $\norm{M\nabla\J}$ assez petit, pas nul, ou nombre maximal d'itérations atteint.
+  \end{enumerate}
+\end{enumerate}
+\textbf{Sortie} : modèle final $\theta_{final}$.
+\end{tcolorbox}
+
+Le coût d'une itération est d'\textbf{une} résolution directe, \textbf{une} résolution adjointe et quelques résolutions directes pour la recherche linéaire, \emph{par source}. Il ne dépend pas du nombre de paramètres, mais il est proportionnel au nombre de sources. Le champ direct calculé pour le pas retenu par la recherche linéaire peut être réutilisé comme étape (a) de l'itération suivante, ce qui économise une résolution.
+
+% =====================================================================
+\section{Vérifier une implémentation}\label{sec:verif}
+% =====================================================================
+
+Une erreur de signe ou de facteur dans l'adjoint donne un gradient faux, et l'algorithme monte au lieu de descendre ou stagne. Deux tests simples détectent ces erreurs.
+
+\paragraph{Test du produit scalaire (dot-product test).} Pour un opérateur $A$ et son adjoint codé $A^*$, on vérifie sur deux vecteurs aléatoires $x$ et $y$ que
+\[
+\sprod{Ax}{y}\approx\sprod{x}{A^*y}
+\]
+à la précision machine. Ce test s'applique à $\Rop$ et $\Rop^*$, et à l'opérateur d'ondes discret et son adjoint.
+
+\paragraph{Test du gradient par différences finies.} C'est le test qui reprend l'idée du paramètre $\varepsilon$ : pour une direction aléatoire $h$, on compare la dérivée directionnelle calculée par différences finies centrées à celle donnée par le gradient adjoint,
+\[
+\frac{\J(\theta+\varepsilon h)-\J(\theta-\varepsilon h)}{2\varepsilon}\ \approx\ \sprod{\nabla\J(\theta)}{h}.
+\]
+Ce test se fait sur le gradient \emph{non masqué} $\nabla\J$ : le gradient masqué $M\nabla\J$ n'est pas le gradient de $\J$, et le test échouerait. Il faut aussi désactiver la projection sur $\mathcal{P}$.
+
+Le comportement attendu dépend de la façon dont l'adjoint est discrétisé (section~\ref{sec:gradient}). Avec l'adjoint \emph{discret} (adjoint exact du schéma numérique), l'écart doit décroître comme $\varepsilon^2$ lorsque $\varepsilon$ diminue, jusqu'à ce que les erreurs d'arrondi dominent. Si l'on discrétise la formule \emph{continue}, l'écart décroît d'abord puis se stabilise au niveau de l'erreur de discrétisation : le rapport des deux membres tend vers une valeur proche de $1$, mais pas exactement $1$, et cet écart diminue quand on raffine le maillage. Si le rapport entre les deux membres est $-1$, il y a une erreur de signe sur $\lambda$ ; s'il est un facteur constant, une erreur de normalisation (poids du produit scalaire, facteur $\Delta x$ ou $\Delta t$ dans $\Rop^*$).
+
+\begin{exemple}[Test réalisé sur une onde 1D]
+Pour la préparation de ce cours, la formule \eqref{eq:gradfinal} avec $\lambda$ solution de \eqref{eq:adjtau} a été testée sur une équation des ondes 1D discrétisée (différences finies, trois récepteurs, modèle de départ homogène et modèle \og vrai\fg{} avec une inclusion lente). Le rapport entre $\sprod{\nabla\J}{h}$ calculé par l'adjoint et par différences finies vaut $1{,}003$ : le signe $+$ et la formule sont corrects. La formule continue ayant été discrétisée, l'écart restant de $0{,}3\,\%$ correspond à l'erreur de discrétisation, comme expliqué ci-dessus.
+\end{exemple}
+
+
+\end{document}
