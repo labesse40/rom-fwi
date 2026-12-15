@@ -1,0 +1,9 @@
+configuration,methode,N,eps,erreur,cible_atteinte,t_sem_complet_s,t_modele_reduit_s,acceleration,hors_ligne_s,rentable_a_partir_de_sources
+region_SEM+reduit,SVD,500,,1.457050e-04,oui,7.367109e-02,1.001450e-01,7.356439e-01,8.065982e+00,jamais
+region_SEM+reduit,QR-MOR,580,1.000000e-04,5.560367e-03,non,7.296465e-02,1.234232e-01,5.911746e-01,1.320056e+01,jamais
+region_SEM+reduit,rSVD,500,,1.474533e-04,oui,7.320504e-02,1.005143e-01,7.283046e-01,2.225083e+01,jamais
+region_SEM+reduit,MOR-TL,776,1.000000e-03,5.718523e-04,oui,7.178611e-02,1.992795e-01,3.602282e-01,3.634980e+01,jamais
+POD_seul,SVD,500,,8.432088e-04,oui,7.234665e-02,6.223736e-02,1.162431e+00,9.121763e+00,903
+POD_seul,QR-MOR,744,1.000000e-04,4.578108e-03,non,7.266620e-02,1.383516e-01,5.252286e-01,1.911817e+01,jamais
+POD_seul,rSVD,500,,9.042507e-04,oui,7.184787e-02,6.230434e-02,1.153176e+00,2.573117e+01,2697
+POD_seul,MOR-TL,996,1.000000e-03,6.267050e-04,oui,7.165409e-02,2.537548e-01,2.823753e-01,5.373983e+01,jamais

@@ -1,0 +1,105 @@
+Maillage : 81 x 121 noeuds, degre 4, 4.3 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
+Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
+Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda(f0) = 80 m
+Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
+  region_SEM+reduit, SVD : 11 bases en 6.7 s
+  region_SEM+reduit, QR-MOR : 4 bases en 11.7 s
+  region_SEM+reduit, rSVD : 11 bases en 20.9 s
+  region_SEM+reduit, MOR-TL : 4 bases en 33.5 s
+  POD_seul, SVD : 11 bases en 7.7 s
+  POD_seul, QR-MOR : 4 bases en 17.3 s
+  POD_seul, rSVD : 11 bases en 24.3 s
+  POD_seul, MOR-TL : 4 bases en 50.2 s
+  45/180 sources de test, 244 s
+  90/180 sources de test, 488 s
+  135/180 sources de test, 740 s
+  180/180 sources de test, 981 s
+
+=== region_SEM+reduit : erreur relative sur les sources de test ===
+ methode     eps     N   pire cas    moyenne  projection  entrainement
+     SVD             1   1.35e+00   1.32e+00    9.76e-01      9.35e-01
+     SVD             5   1.30e+00   1.27e+00    8.29e-01      7.47e-01
+     SVD            10   1.19e+00   1.10e+00    6.99e-01      5.84e-01
+     SVD            20   9.67e-01   7.97e-01    4.93e-01      3.98e-01
+     SVD            40   6.22e-01   4.76e-01    2.83e-01      2.17e-01
+     SVD            80   2.58e-01   1.76e-01    1.09e-01      7.92e-02
+     SVD           150   6.62e-02   4.25e-02    2.87e-02      2.04e-02
+     SVD           300   4.86e-03   3.08e-03    2.01e-03      1.42e-03
+     SVD           500   1.46e-04   1.06e-04    6.12e-05      5.00e-05
+     SVD           800   2.33e-06   1.89e-06    3.80e-07      1.93e-07
+     SVD          1000   3.06e-07   2.21e-07    1.50e-08      3.51e-09
+  QR-MOR   1e-01   159   4.89e-01   2.66e-01    1.77e-01      1.06e-01
+  QR-MOR   1e-02   306   1.40e-01   4.38e-02    4.43e-02      1.82e-02
+  QR-MOR   1e-03   454   2.49e-02   5.00e-03    7.65e-03      2.75e-03
+  QR-MOR   1e-04   580   5.56e-03   9.66e-04    1.94e-03      6.30e-04
+    rSVD             1   1.35e+00   1.32e+00    9.76e-01      9.35e-01
+    rSVD             5   1.30e+00   1.27e+00    8.29e-01      7.48e-01
+    rSVD            10   1.20e+00   1.10e+00    7.00e-01      5.84e-01
+    rSVD            20   9.69e-01   7.99e-01    4.93e-01      3.98e-01
+    rSVD            40   6.25e-01   4.73e-01    2.85e-01      2.18e-01
+    rSVD            80   2.60e-01   1.77e-01    1.10e-01      7.95e-02
+    rSVD           150   6.77e-02   4.35e-02    2.90e-02      2.05e-02
+    rSVD           300   5.00e-03   3.10e-03    2.05e-03      1.43e-03
+    rSVD           500   1.47e-04   1.07e-04    6.19e-05      5.05e-05
+    rSVD           800   2.36e-06   1.92e-06    3.82e-07      1.94e-07
+    rSVD          1000   3.11e-07   2.31e-07    1.52e-08      3.54e-09
+  MOR-TL   1e-01   272   2.21e-01   9.43e-02    6.42e-02      3.35e-02
+  MOR-TL   1e-02   529   2.22e-02   3.75e-03    6.11e-03      2.04e-03
+  MOR-TL   1e-03   776   5.72e-04   9.33e-05    2.20e-04      7.25e-05
+  MOR-TL   1e-04  1038   1.02e-04   1.24e-05    3.46e-05      1.01e-05
+Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
+     SVD : 150, 300, 500, 800
+  QR-MOR : 454, 580, -, -
+    rSVD : 150, 300, 500, 800
+  MOR-TL : 529, 776, 776, -
+
+=== POD_seul : erreur relative sur les sources de test ===
+ methode     eps     N   pire cas    moyenne  projection  entrainement
+     SVD             1   1.04e+00   1.03e+00    9.82e-01      9.52e-01
+     SVD             5   9.97e-01   9.55e-01    8.82e-01      8.13e-01
+     SVD            10   9.43e-01   9.16e-01    7.78e-01      6.87e-01
+     SVD            20   8.32e-01   6.92e-01    6.20e-01      5.12e-01
+     SVD            40   5.89e-01   4.63e-01    4.00e-01      3.12e-01
+     SVD            80   3.13e-01   2.50e-01    1.94e-01      1.43e-01
+     SVD           150   1.11e-01   7.49e-02    5.92e-02      4.27e-02
+     SVD           300   1.68e-02   1.12e-02    6.95e-03      5.03e-03
+     SVD           500   8.43e-04   6.73e-04    3.72e-04      3.13e-04
+     SVD           800   2.85e-05   1.31e-05    1.32e-05      5.76e-06
+     SVD          1000   4.87e-06   2.99e-06    2.67e-06      1.75e-07
+  QR-MOR   1e-01   217   4.78e-01   2.29e-01    1.56e-01      7.94e-02
+  QR-MOR   1e-02   412   1.21e-01   2.96e-02    2.91e-02      1.06e-02
+  QR-MOR   1e-03   589   2.38e-02   3.55e-03    6.15e-03      1.96e-03
+  QR-MOR   1e-04   744   4.58e-03   5.50e-04    1.35e-03      3.99e-04
+    rSVD             1   1.04e+00   1.03e+00    9.83e-01      9.52e-01
+    rSVD             5   1.01e+00   9.55e-01    8.82e-01      8.14e-01
+    rSVD            10   9.42e-01   9.10e-01    7.82e-01      6.87e-01
+    rSVD            20   8.81e-01   7.02e-01    6.27e-01      5.13e-01
+    rSVD            40   5.97e-01   4.74e-01    4.00e-01      3.13e-01
+    rSVD            80   3.30e-01   2.63e-01    1.96e-01      1.44e-01
+    rSVD           150   1.15e-01   8.00e-02    5.98e-02      4.31e-02
+    rSVD           300   1.75e-02   1.16e-02    7.09e-03      5.09e-03
+    rSVD           500   9.04e-04   7.14e-04    3.77e-04      3.17e-04
+    rSVD           800   2.98e-05   1.38e-05    1.33e-05      5.82e-06
+    rSVD          1000   4.98e-06   2.98e-06    2.68e-06      1.76e-07
+  MOR-TL   1e-01   358   2.73e-01   9.85e-02    5.89e-02      2.81e-02
+  MOR-TL   1e-02   690   1.65e-02   2.49e-03    4.04e-03      1.27e-03
+  MOR-TL   1e-03   996   6.27e-04   7.71e-05    1.82e-04      5.53e-05
+  MOR-TL   1e-04  1319   8.00e-05   8.45e-06    2.22e-05      6.21e-06
+Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
+     SVD : 300, 500, 500, 800
+  QR-MOR : 589, 744, -, -
+    rSVD : 300, 500, 500, 800
+  MOR-TL : 690, 996, 996, 1319
+
+=== Temps pour une source, plus petite base dont le pire cas est <= 0.001 (* : non atteint) ===
+     configuration  methode     N    erreur   SEM complet    reduit  acceleration  hors ligne  rentable a partir de
+ region_SEM+reduit      SVD   500  1.46e-04       0.074 s   0.100 s        0.74 x       8.1 s  jamais
+ region_SEM+reduit   QR-MOR   580  5.56e-03*      0.073 s   0.123 s        0.59 x      13.2 s  jamais
+ region_SEM+reduit     rSVD   500  1.47e-04       0.073 s   0.101 s        0.73 x      22.3 s  jamais
+ region_SEM+reduit   MOR-TL   776  5.72e-04       0.072 s   0.199 s        0.36 x      36.3 s  jamais
+          POD_seul      SVD   500  8.43e-04       0.072 s   0.062 s        1.16 x       9.1 s  903
+          POD_seul   QR-MOR   744  4.58e-03*      0.073 s   0.138 s        0.53 x      19.1 s  jamais
+          POD_seul     rSVD   500  9.04e-04       0.072 s   0.062 s        1.15 x      25.7 s  2697
+          POD_seul   MOR-TL   996  6.27e-04       0.072 s   0.254 s        0.28 x      53.7 s  jamais
+
+Figures et donnees : /tmp/claude-1000/s/367034297681/scratchpad/full2
