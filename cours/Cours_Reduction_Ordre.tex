@@ -264,10 +264,7 @@ Pour chaque $t$, $c(t)$ est un nombre~: $\Pih v$ est une « somme continue » de
 \end{itemize}
 Les fonctions propres de valeur propre nulle ne sont pas forcément dans $U_h$, mais on ne s'en servira pas~: on garde les $N$ plus grandes valeurs propres, strictement positives dès que $N\le r$.
 
-\paragraph{(b) Le principe de Ky~Fan.} Développons une fonction $\vph$ de norme $1$ sur la base orthonormée de fonctions propres~: $\vph=\sum_jc_j\xi_j$ avec $c_j=\ip{\vph}{\xi_j}$. Alors $\Pih\vph=\sum_j\lambda_jc_j\xi_j$ et, par orthonormalité,
-$\ip{\Pih\vph}{\vph}=\sum_j\lambda_jc_j^2$ avec $\sum_jc_j^2=1$~: \textbf{chaque terme $\ip{\Pih\vph_k}{\vph_k}$ est une moyenne pondérée des valeurs propres.}
-Avec $N$ fonctions orthonormées, on dispose au total de $N$ « unités de poids », avec au plus une unité par valeur propre. La meilleure répartition consiste à mettre une unité sur chacune des $N$ plus grandes valeurs propres~: c'est le contenu de la proposition suivante.
-
+\paragraph{(b) Le principe de Ky~Fan.}
 \begin{proposition}[Ky Fan]\label{prop:kyfan}
 Pour toute famille orthonormée $\{\vph_k\}_{k=1}^N$ de $L^2(\Omega)$,
 \[
@@ -276,17 +273,23 @@ Pour toute famille orthonormée $\{\vph_k\}_{k=1}^N$ de $L^2(\Omega)$,
 et l'égalité est atteinte par $\vph_k=\xi_k$.
 \end{proposition}
 \begin{proof}
-\emph{Réduction à un problème de poids.} On développe chaque $\vph_k$ sur la base propre~: $\vph_k=\sum_jc_{kj}\xi_j$ avec $c_{kj}=\ip{\vph_k}{\xi_j}$.
-Comme ci-dessus, $\ip{\Pih\vph_k}{\vph_k}=\sum_j\lambda_jc_{kj}^2$. En sommant sur $k$ et en échangeant les sommes (termes positifs),
+\emph{Réduction à un problème de poids.} On développe chaque $\vph_k$ sur la base orthonormée de fonctions propres~: $\vph_k=\sum_jc_{kj}\xi_j$ avec $c_{kj}=\ip{\vph_k}{\xi_j}$.
+Alors $\Pih\vph_k=\sum_j\lambda_jc_{kj}\xi_j$ et, par orthonormalité,
+\[
+\ip{\Pih\vph_k}{\vph_k}=\sum_j\lambda_jc_{kj}^2\qquad\text{avec}\qquad\sum_jc_{kj}^2=\norm{\vph_k}^2=1~:
+\]
+\textbf{chaque terme $\ip{\Pih\vph_k}{\vph_k}$ est une moyenne pondérée des valeurs propres.} En sommant sur $k$ et en échangeant les sommes (termes positifs),
 \[
 F:=\sum_{k=1}^N\ip{\Pih\vph_k}{\vph_k}=\sum_j\lambda_j\,w_j,\qquad w_j:=\sum_{k=1}^Nc_{kj}^2=\sum_{k=1}^N\ip{\xi_j}{\vph_k}^2=\norm{\Ph\xi_j}^2 .
 \]
 La dernière égalité vient de \eqref{eq:proj} et du lemme~\ref{lem:pyth}~: $\Ph\xi_j=\sum_k\ip{\xi_j}{\vph_k}\vph_k$ a pour norme au carré $\sum_k\ip{\xi_j}{\vph_k}^2$.
 Les poids $w_j$ vérifient deux propriétés~:
 \begin{itemize}[nosep]
-\item $0\le w_j\le\norm{\xi_j}^2=1$, car $\Ph$ est de norme $\le1$ (« au plus une unité par valeur propre »)~;
-\item $\sum_jw_j=\sum_{k=1}^N\sum_jc_{kj}^2=\sum_{k=1}^N\norm{\vph_k}^2=N$ (« $N$ unités au total »), par Parseval dans la base $\{\xi_j\}$.
+\item $0\le w_j\le\norm{\xi_j}^2=1$, car $\Ph$ est de norme $\le1$~;
+\item $\sum_jw_j=\sum_{k=1}^N\sum_jc_{kj}^2=\sum_{k=1}^N\norm{\vph_k}^2=N$, par Parseval dans la base $\{\xi_j\}$.
 \end{itemize}
+On dispose donc de $N$ « unités de poids » à répartir, avec au plus une unité par valeur propre. La meilleure répartition consiste à mettre une unité sur chacune des $N$ plus grandes valeurs propres~; c'est ce que montre la majoration suivante.
+
 \emph{Majoration.} On compare $F$ à $\sum_{j\le N}\lambda_j$~:
 \[
 F-\sum_{j\le N}\lambda_j=\sum_{j\le N}\lambda_j\,(w_j-1)+\sum_{j>N}\lambda_j\,w_j .
