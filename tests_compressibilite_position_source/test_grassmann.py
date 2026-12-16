@@ -248,6 +248,27 @@ def test_compact_interpolator_refuses_the_same_points():
     interp.prepare()  # prepare() ne refuse rien, seul l'appel en x refuse
 
 
+def test_fallback_to_two_nodes():
+    """Interpolation a 4 noeuds refusee : repli sur les 2 noeuds qui encadrent x, sans toucher aux autres x."""
+    rng = np.random.default_rng(15)
+    w = _weights(rng)
+    fam = _smooth_family(rng, w)
+    mu = np.linspace(0.0, 0.35, 8)
+    bases = [fam(m) for m in mu[:-1]] + [gr.orthonormalize(rng.standard_normal((N_X, N)), w)]   # derniere base eloignee
+    two = gr.GrassmannInterpolator(mu, bases, w, n_nodes=2)
+    four = gr.GrassmannInterpolator(mu, bases, w, n_nodes=4)
+    far, near = 0.28, 0.08
+    with pytest.raises(gr.GrassmannDomainError):
+        four(far)
+    for cls in (gr.GrassmannInterpolator, gr.CompactGrassmannInterpolator):
+        interp = cls(mu, bases, w, n_nodes=4, fallback=True)
+        assert _gap(interp(far), two(far), w) < 1e-11
+        assert _gap(interp(near), four(near), w) < 1e-11
+        assert interp.fallbacks == {far}
+        with pytest.raises(gr.GrassmannDomainError):           # les 2 noeuds sont refuses aussi
+            interp(0.34)
+
+
 # --------------------------------------------------- grassmann_wave_equation.py
 def test_projection_errors_match_residual_and_eckart_young():
     rng = np.random.default_rng(1)
@@ -262,9 +283,9 @@ def test_projection_errors_match_residual_and_eckart_young():
     assert np.isnan(gw.projection_errors(Phi[:, :10], S, w, [20])[0])            # N > nombre de modes
 
 
-def test_summarize_ignores_refused_interpolations():
-    stats = gw.summarize({"m": np.array([[1.0, 3.0, np.nan], [np.nan] * 3])})["m"]
-    assert np.allclose(stats, [[3.0, 2.0, 2], [np.nan, np.nan, 0]], equal_nan=True)
+def test_summarize():
+    stats = gw.summarize({"m": np.array([[1.0, 3.0, 2.0], [np.nan] * 3])})["m"]      # 2e ligne : base inexistante
+    assert np.allclose(stats, [[3.0, 2.0], [np.nan, np.nan]], equal_nan=True)
 
 
 def test_errors_of_a_smooth_family():
@@ -332,3 +353,56 @@ def test_full_study_writes_consistent_results(tmp_path, monkeypatch):
         e10, e40 = (float(r["erreur_pire_cas"]) for r in rows
                     if r["configuration"] == config and r["methode"] == "globale")
         assert e40 < 0.2 * e10, config
+
+
+def test_smallest_size_interpolates_between_sizes():
+    sizes, errors = [10, 20, 40], [1e-1, 1e-2, 1e-4]
+    assert np.isclose(gw.smallest_size(sizes, errors, 1e-2), 20)
+    assert np.isclose(gw.smallest_size(sizes, errors, 1e-3), 20 * np.sqrt(2))          # milieu en log-log
+    assert gw.smallest_size(sizes, errors, 0.5) == 10
+    assert np.isnan(gw.smallest_size(sizes, errors, 1e-6))
+    assert gw.smallest_size(sizes, [np.nan, 1e-2, 1e-4], 5e-2) == 20
+
+
+@pytest.mark.parametrize("options", [(), OPTIONS])
+def test_region_and_sources_do_not_depend_on_frequency(options):
+    a = cw.parse_args([*options])
+    ref = cw.build_problem(a)
+    for ratio in (0.5, 1.0, 1.5):
+        b = gw.at_frequency(a, ratio * a.f0, ref.region)
+        p = cw.build_problem(b)
+        assert np.allclose(p.region, ref.region) and np.allclose(p.x_sources, ref.x_sources)
+        # jamais moins de noeuds par longueur d'onde, ni de snapshots par periode
+        assert b.f0 / b.elements[0] <= a.f0 / a.elements[0] and b.f0 / b.n_snapshots <= a.f0 / a.n_snapshots
+
+
+def test_frequency_study(tmp_path, monkeypatch):
+    """A la frequence de reference, memes erreurs que l'etude selon N ; a N fixe, l'erreur de la base globale
+    augmente avec f0."""
+    monkeypatch.setattr(gw, "N_FREQUENCE", (5, 10, 20))
+    monkeypatch.setattr(gw, "N_FIGURE", 10)
+    a = gw.parse_args([*OPTIONS, *DENSE, "--output", str(tmp_path), "--frequences", "4", "2"])
+    assert a.frequences == [2, 4] and a.output == tmp_path / "n_train_17"
+    cw.run_logged(gw.study_frequency, a)
+    assert (a.output / "erreur_frequence.png").stat().st_size > 0
+    with open(a.output / "erreur_frequence.csv") as f:
+        rows = {(float(r["f0"]), r["methode"], int(r["N"])): float(r["erreur_pire_cas"]) for r in csv.DictReader(f)}
+    stats = gw.summarize(gw.projection_data(cw.build_problem(a), a.taille_lot, (5, 10))[2])
+    for m, st in stats.items():
+        assert np.isclose(rows[4, m, 10], st[1, 0], rtol=1e-3, equal_nan=True), m
+    assert rows[2, "globale", 10] < rows[4, "globale", 10]
+
+
+def test_coordinates_by_size_match_truncated_interpolators():
+    """Bases emboitees : une seule base Q par bloc donne les memes espaces que des interpolateurs tronques separes."""
+    rng = np.random.default_rng(12)
+    w, mu, sizes = _weights(rng), np.linspace(0.0, 1.0, 6), [2, 5, N]
+    family = _smooth_family(rng, w)
+    bases = [family(m) for m in mu]
+    for k in (2, 4):
+        interp = gr.CompactGrassmannInterpolator(mu, bases, w, n_nodes=k, margin=0.0, fallback=True)
+        for x in (0.03, 0.47, 0.9):
+            coordinates, block = interp.coordinates_by_size(x, sizes)
+            for n, Y in zip(sizes, coordinates):
+                reference = gr.GrassmannInterpolator(mu, [P[:, :n] for P in bases], w, k, 0.0, fallback=True)
+                assert Y.shape[1] == n and _gap(block.Q @ Y, reference(x), w) < 1e-11

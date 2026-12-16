@@ -72,9 +72,12 @@ class GrassmannInterpolator:
     mu : valeurs d'entrainement croissantes ; bases : une base w-orthonormee par valeur, toutes de meme taille.
     Reference (plan tangent) : le noeud le plus proche de x ; interpolation de Lagrange dans ce plan. Leve
     GrassmannDomainError si un angle principal depasse pi/2 - margin. Les logarithmes sont gardes en memoire.
+
+    fallback = True : au lieu de refuser, on recommence avec les 2 noeuds qui encadrent x ; les x concernes sont notes
+    dans `fallbacks`. L'erreur n'est levee que si cette interpolation est refusee aussi.
     """
 
-    def __init__(self, mu, bases, w, n_nodes=2, margin=0.1):
+    def __init__(self, mu, bases, w, n_nodes=2, margin=0.1, fallback=False):
         self.mu = np.asarray(mu, dtype=float)
         if np.any(np.diff(self.mu) <= 0):
             raise ValueError("mu doit etre strictement croissant")
@@ -83,14 +86,16 @@ class GrassmannInterpolator:
         if len(bases) != self.mu.size or len({b.shape for b in bases}) != 1:
             raise ValueError("il faut une base par valeur de mu, toutes de meme taille")
         self.bases, self.w, self.n_nodes, self.margin = bases, w, n_nodes, margin
+        self.fallback, self.fallbacks = fallback, set()
         self._logs = {}
 
-    def nodes_for(self, x):
-        """(noeuds retenus, reference) : l'intervalle qui contient x, elargi du cote le plus proche."""
-        n = self.mu.size
+    def nodes_for(self, x, n_nodes=None):
+        """(noeuds retenus, reference) : l'intervalle qui contient x, elargi du cote le plus proche jusqu'a
+        n_nodes noeuds (par defaut, ceux de l'interpolateur)."""
+        n, n_nodes = self.mu.size, n_nodes or self.n_nodes
         hi = int(np.clip(np.searchsorted(self.mu, x), 1, n - 1))
         lo = hi - 1
-        while hi - lo + 1 < self.n_nodes:
+        while hi - lo + 1 < n_nodes:
             if hi == n - 1 or (lo > 0 and x - self.mu[lo - 1] <= self.mu[hi + 1] - x):
                 lo -= 1
             else:
@@ -106,7 +111,18 @@ class GrassmannInterpolator:
 
     def __call__(self, x):
         """Base w-orthonormee interpolee en x."""
-        idx, ref = self.nodes_for(x)
+        try:
+            return self._interpolate(x, self.n_nodes)
+        except GrassmannDomainError:
+            if not self.fallback or self.n_nodes == 2:
+                raise
+        Phi = self._interpolate(x, 2)
+        self.fallbacks.add(float(x))
+        return Phi
+
+    def _interpolate(self, x, n_nodes):
+        """Interpolation en x avec n_nodes noeuds."""
+        idx, ref = self.nodes_for(x, n_nodes)
         Psi = np.zeros_like(self.bases[ref])
         for i, j in enumerate(idx):
             alpha = lagrange_basis(x, i, self.mu[idx])
@@ -134,13 +150,16 @@ class CompactGrassmannInterpolator(GrassmannInterpolator):
         Y, block = interp.coordinates(x)       # en ligne
         A_reduit = Y.T @ block.data @ Y
 
+    Pour des bases emboitees (POD), coordinates_by_size interpole d'un coup plusieurs tailles N avec le meme Q.
+
     Memoire : une matrice Q (ddl, q) par bloc, soit mu.size - n_nodes + 1 blocs.
     """
 
-    def __init__(self, mu, bases, w, n_nodes=2, margin=0.1, precompute=None):
-        super().__init__(mu, bases, w, n_nodes, margin)
+    def __init__(self, mu, bases, w, n_nodes=2, margin=0.1, precompute=None, fallback=False):
+        super().__init__(mu, bases, w, n_nodes, margin, fallback)
         self.precompute = precompute
         self._blocks = {}
+        self.fallbacks_by_size = {}                            # comme fallbacks, {n: ...} pour coordinates_by_size
 
     def _block(self, first):
         """Bloc des noeuds first a first + n_nodes - 1, construit une seule fois, logarithmes compris."""
@@ -149,13 +168,14 @@ class CompactGrassmannInterpolator(GrassmannInterpolator):
             Q = orthonormalize(np.hstack(self.bases[nodes]), self.w)
             WQ = self.w[:, None] * Q
             interp = GrassmannInterpolator(self.mu[nodes], [WQ.T @ Phi for Phi in self.bases[nodes]],
-                                           np.ones(Q.shape[1]), self.n_nodes, self.margin)
+                                           np.ones(Q.shape[1]), self.n_nodes, self.margin, self.fallback)
+            interp.fallbacks = self.fallbacks                  # un seul ensemble pour tous les blocs
             for ref in range(self.n_nodes):
                 for j in range(self.n_nodes):
                     if j != ref:
                         interp.log(ref, j)
             data = None if self.precompute is None else self.precompute(Q)
-            self._blocks[first] = SimpleNamespace(Q=Q, interp=interp, data=data)
+            self._blocks[first] = SimpleNamespace(Q=Q, interp=interp, data=data, by_size={})
         return self._blocks[first]
 
     def prepare(self):
@@ -167,6 +187,19 @@ class CompactGrassmannInterpolator(GrassmannInterpolator):
         """(Y, bloc) : coordonnees Y (q, N) de la base interpolee dans bloc.Q, avec Y^T Y = I."""
         block = self._block(int(self.nodes_for(x)[0][0]))
         return block.interp(x), block
+
+    def coordinates_by_size(self, x, sizes):
+        """(liste des Y, bloc) : pour chaque n de sizes, coordonnees Y (q, n) dans bloc.Q de la base interpolee en x a
+        partir des n premieres colonnes des bases."""
+        block, coordinates = self._block(int(self.nodes_for(x)[0][0])), []
+        for n in sizes:
+            if n not in block.by_size:
+                Y = block.interp.bases
+                block.by_size[n] = GrassmannInterpolator(block.interp.mu, [Yi[:, :n] for Yi in Y], np.ones(len(Y[0])),
+                                                         self.n_nodes, self.margin, self.fallback)
+                block.by_size[n].fallbacks = self.fallbacks_by_size.setdefault(n, set())
+            coordinates.append(block.by_size[n](x))
+        return coordinates, block
 
     def __call__(self, x):
         """Base w-orthonormee interpolee en x, sur tous les ddl."""

@@ -35,7 +35,7 @@ def _study(*extra):
     """(probleme, bases evaluees sur les sources de test, valeurs singulieres)."""
     a = cw.parse_args([*OPTIONS, *extra])
     p = cw.build_problem(a)
-    bases, sigma, _ = cw.build_bases(p, a)
+    bases, sigma = cw.build_bases(p, a, cw.training_snapshots(p, a)[0])
     cw.evaluate(p, bases, a.taille_lot)
     return p, bases, sigma
 
@@ -91,7 +91,7 @@ def test_invalid_configurations_are_refused():
     for extra in (["--y-separation", "70"],                                     # region trop pres des sources
                   [*SAND, "--bloc", "250", "350", "100"],                       # region ne contenant pas les sources
                   ["--geometrie", "bloc"],                                      # ni bloc de sable ni --bloc
-                  ["--ordre-mortl", "0"], ["--eps-qr", "1e-1", "1e-5"]):
+                  ["--ordre-mortl", "0"], ["--eps-qr", "1e-1", "1e-7"]):
         with pytest.raises(SystemExit):
             _problem(*extra)
 
@@ -237,13 +237,13 @@ def test_depot_basis_respects_epsilon():
     K = p.R[iR][:, iR]
     for candidates in (_candidates()[:1], _candidates()[:2], _candidates()):
         C, sizes = np.hstack(candidates)[iR], []
-        for eps in (1e-1, 1e-3, 1e-4):
+        for eps in (1e-1, 1e-3, 1e-4, 1e-6):
             Phi = cw.depot_basis(p, candidates, iR, eps)
             res = C - Phi @ np.linalg.solve(Phi.T @ (K @ Phi), Phi.T @ (K @ C))
             ratio = np.sum(res * (K @ res), 0) / np.sum(C * (K @ C), 0)
             assert ratio.max() <= eps * (1 + 1e-6) and _gram_err(Phi, p.w[iR]) < 1e-10
             sizes.append(Phi.shape[1])
-        assert sizes[0] < sizes[1] < sizes[2] <= C.shape[1]
+        assert sizes[0] < sizes[1] < sizes[2] < sizes[3] <= C.shape[1]
 
 
 # ------------------------------------------------------------------ etude
@@ -291,6 +291,25 @@ def test_pick_basis():
     assert cw.pick_basis(family, 1e-5)["N"] == 9  # cible non atteinte : la plus precise
 
 
+@pytest.mark.parametrize("method", cw.METHODES)
+def test_smallest_basis(method, monkeypatch):
+    """La base trouvee atteint la tolerance sur toutes les sources de test, avec moins de modes que la grille."""
+    monkeypatch.setattr(cw, "PRECISION_N", 1)
+    p, bases, _ = _study()
+    candidates = cw.training_snapshots(p, cw.parse_args(OPTIONS))[0]
+    config = "POD_seul"
+    iR, family = p.configs[config][1], cw.family_of(bases, config, method)
+    low, high = family[-2:]
+    tol = np.sqrt(low["erreur"].max() * high["erreur"].max())
+    best = cw.smallest_basis(p, family, iR, candidates, tol, 4)
+    assert low["N"] < best["N"] < high["N"] and best["erreur"].size == p.test.size and best["erreur"].max() <= tol
+    if method == "svd":                                        # un mode de moins ne suffit pas
+        shorter = dict(best, Phi=np.ascontiguousarray(high["Phi"][:, :best["N"] - 1]))
+        cw.evaluate(p, [shorter], 4)
+        assert shorter["erreur"].max() > tol
+    assert cw.smallest_basis(p, family, iR, candidates, 1e-12, 4) is cw.pick_basis(family, 1e-12)
+
+
 def test_worst_source_simulation():
     p, bases, _ = _study()
     b = cw.family_of(bases, "region_SEM+reduit", "svd")[1]
@@ -316,5 +335,5 @@ def test_full_run(tmp_path, monkeypatch):
     assert np.allclose([float(r["erreur_pire_cas"]) for r in rows], [b["erreur"].max() for b in bases], rtol=1e-5)
     with open(tmp_path / "temps.csv") as f:
         rows = list(csv.DictReader(f))
-    assert len(rows) == 8 and all(float(r["t_sem_complet_s"]) > 0 for r in rows)
-    assert "Temps pour une source" in (tmp_path / "execution.log").read_text()
+    assert len(rows) == 8 and all(float(r["sem_complet_ms"]) > 0 for r in rows)
+    assert "=== Temps, plus petit N" in (tmp_path / "execution.log").read_text()

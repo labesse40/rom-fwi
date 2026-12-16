@@ -27,7 +27,8 @@ factorisation creuse, donc 5 a 10 fois plus rapide. C'est lui qui sert de refere
 
 Resultats dans compressibilite_wave_equation_results/ : compressibilite.png (geometrie, erreur selon N),
 energie_cumulee.png, erreur_position_source.png, erreur_temps.png, propagation_<methode>_lineaire.gif et _log.gif,
-resultats.csv, temps.csv, execution.log. Tests : pytest test_compressibilite_wave_equation.py
+resultats.csv, execution.log, et temps.csv : temps hors ligne et en ligne de chaque methode avec le plus petit N dont
+l'erreur est <= TOL_TEMPS. Tests : pytest test_compressibilite_wave_equation.py
 """
 import argparse
 import csv
@@ -48,6 +49,7 @@ import scipy.linalg as sla
 from matplotlib.animation import FuncAnimation
 from numpy.polynomial.hermite_e import hermeval
 from sklearn.utils.extmath import randomized_svd
+from threadpoolctl import threadpool_limits
 
 from sem2d_depot import (FACES, VELOCITY_MODEL_TYPES, CartesianQuadMesh, SEM2DSolver, gram_schmidt_depot, ricker,
                          sand_block_extent, velocity_field)
@@ -82,9 +84,9 @@ METHODES = ("svd", "qr", "rsvd", "mortl")
 PRODUIT_SCALAIRE = "W"         # "W" (norme L2) ou "M" (masse W / c^2) : POD et erreurs
 N_SVD = (1, 5, 10, 20, 40, 80, 150, 300, 500, 800, 1000)   # tailles de base, SVD et rSVD
 RSVD_P, RSVD_Q, RSVD_SEED = 10, 2, 0   # rSVD : colonnes en plus de N, iterations de puissance, graine
-EPS_QR = (1e-1, 1e-2, 1e-3, 1e-4)      # QR-MOR : une base par seuil
+EPS_QR = (1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6)   # QR-MOR : une base par seuil
 EPS_MORTL = (1e-1, 1e-2, 1e-3, 1e-4)   # MOR-TL : une base par seuil
-EPS_MIN_DEPOT = 1e-4           # sous ce seuil, le Gram-Schmidt par paquets du depot perd l'orthogonalite
+EPS_MIN_DEPOT = 1e-6           # plus petit seuil verifie avec le Gram-Schmidt du depot
 ORDRE_MORTL = 1                # MOR-TL : ordre L >= 1 du developpement de Taylor en x_s
 TAILLE_BUFFER = 100            # Gram-Schmidt du depot : snapshots orthogonalises ensemble
 # --- sorties
@@ -92,11 +94,15 @@ TOLERANCES = (1e-1, 1e-2, 1e-3, 1e-4)  # tableau "plus petit N"
 TOL_DEMO = 1e-2                # figures a base fixee et GIF : plus petite base dont le pire cas est <= TOL_DEMO
 TEMPS = True                   # chronometrer le SEM complet et les modeles reduits
 TOL_TEMPS = 1e-3               # ... avec la plus petite base dont le pire cas est <= TOL_TEMPS
+PRECISION_N = 5                # ... trouvee par dichotomie, a PRECISION_N modes pres
 REPETITIONS_TEMPS = 3          # ... meilleur temps sur plusieurs essais
 GIF = True                     # deux GIF de propagation par methode : amplitude en echelle lineaire et log
 GIF_FRAMES, GIF_FPS, GIF_DPI = 60, 12, 70
 TAILLE_LOT = 45                # sources simulees ensemble
 SORTIE = "compressibilite_wave_equation_results"
+
+# Axe y de toutes les figures d'erreur du modele reduit (aussi erreur_cout.png de grassmann_wave_equation.py)
+ERREUR_REDUIT = "erreur espace-temps relative du modele reduit, domaine entier"
 
 NOMS = {"svd": "SVD", "qr": "QR-MOR", "rsvd": "rSVD", "mortl": "MOR-TL"}
 STYLES = {"svd": dict(color="tab:blue", marker="o", lw=3.5), "rsvd": dict(color="tab:green", marker="^", lw=1.2),
@@ -414,52 +420,58 @@ def build_family(p, a, method, iR, candidates):
     return [(eps, depot_basis(p, candidates, iR, eps)) for eps in a.eps_mortl]
 
 
-def build_bases(p, a):
-    """Simule les sources d'entrainement, puis construit les bases de toutes les methodes et configurations.
+def training_snapshots(p, a):
+    """Simule les sources d'entrainement. Retourne (candidates, {methode: temps de ses simulations}) ; candidates[k] :
+    snapshots (ddl, source x instant) de u (k = 0) et, pour MOR-TL, de d^k u / dx_s^k (k = 1..ordre_mortl)."""
+    candidates, times = [], []
+    for k in range(a.ordre_mortl + 1 if "mortl" in a.methode else 1):
+        t0 = time.perf_counter()
+        candidates.append(simulate_snapshots(p, source_matrix(p, p.x_sources[p.train], k)).reshape(p.free.size, -1))
+        times.append(time.perf_counter() - t0)
+    return candidates, {method: sum(times) if method == "mortl" else times[0] for method in a.methode}
 
-    Retourne trois objets : liste de dict(config, methode, eps, N, Phi, erreur_entrainement, temps_famille), et
-    {config: valeurs singulieres des snapshots}, et temps des simulations d'entrainement {methode: s}."""
-    def snapshots(order):
-        """Snapshots d'entrainement (ddl, source x instant) de u (order = 0) ou de d^order u / dx_s^order."""
-        return simulate_snapshots(p, source_matrix(p, p.x_sources[p.train], order)).reshape(p.free.size, -1)
 
-    t0 = time.perf_counter()
-    candidates = [snapshots(0)]
-    t_train = dict.fromkeys(a.methode, time.perf_counter() - t0)
-    if "mortl" in a.methode:
-        candidates += [snapshots(k) for k in range(1, a.ordre_mortl + 1)]
-        t_train["mortl"] = time.perf_counter() - t0
+def build_bases(p, a, candidates):
+    """Construit les bases de toutes les methodes et configurations a partir de training_snapshots.
+
+    Retourne deux objets : liste de dict(config, methode, eps, N, Phi, erreur_entrainement), et {config: valeurs
+    singulieres des snapshots}."""
     bases, sigma = [], {}
     for config, (_, iR) in p.configs.items():
         # Valeurs singulieres exactes : erreur optimale, pour energie_cumulee.png
         S, w = candidates[0][iR], p.w[iR, None]
         sigma[config] = np.linalg.svd(np.sqrt(w) * S, compute_uv=False)
         for method in a.methode:
-            t0 = time.perf_counter()
             family = build_family(p, a, method, iR, candidates)
-            t = time.perf_counter() - t0
-            print(f"  {config}, {NOMS[method]} : {len(family)} bases en {t:.1f} s")
+            print(f"  {config}, {NOMS[method]} : {len(family)} bases")
             for eps, Phi in family:
                 # part des snapshots d'entrainement que la base ne represente pas
                 err2 = np.sum(w * (S - Phi @ (Phi.T @ (w * S))) ** 2) / np.sum(w * S ** 2)
                 bases.append(dict(config=config, methode=method, eps=eps, N=Phi.shape[1], Phi=Phi,
-                                  erreur_entrainement=np.sqrt(err2), temps_famille=t))
-    return bases, sigma, t_train
+                                  erreur_entrainement=np.sqrt(err2)))
+    return bases, sigma
+
+
+def build_single(p, method, iR, candidates, size):
+    """Construit une seule base : size = N (svd, rsvd) ou eps (qr, mortl)."""
+    return build_family(p, SimpleNamespace(n_svd=[size], eps_qr=[size], eps_mortl=[size]), method, iR, candidates)[0][1]
 
 
 # ============================================================ erreurs sur les sources de test
-def evaluate(p, bases, batch):
-    """Teste toutes les bases sur les sources de test : compare chaque modele reduit au SEM complet.
+def evaluate(p, bases, batch, sources=None):
+    """Teste toutes les bases sur les sources de test : compare chaque modele reduit au SEM complet. sources : numeros
+    des sources a utiliser a la place de p.test (sans affichage).
 
     Ajoute a chaque base "erreur" (modele reduit, domaine entier) et "projection" (meilleure approximation possible dans
     la base, ddl reduits), une valeur par source de test. Le SEM complet et tous les modeles reduits avancent ensemble,
     par lots de sources : aucune trajectoire n'est stockee."""
+    test = p.test if sources is None else sources
     for basis in bases:
-        basis["erreur"], basis["projection"] = np.zeros(p.test.size), np.zeros(p.test.size)
+        basis["erreur"], basis["projection"] = np.zeros(test.size), np.zeros(test.size)
     t0 = time.perf_counter()
-    for start in range(0, p.test.size, batch):
+    for start in range(0, test.size, batch):
         lot = slice(start, start + batch)
-        g = p.g[:, p.test[lot]]
+        g = p.g[:, test[lot]]
         exact = Leapfrog(p, g)
         models = [Hybrid(p, *p.configs[basis["config"]], basis["Phi"], g) for basis in bases]
         norm2 = {config: 0.0 for config in p.configs}      # ||u_SEM||^2 sur les ddl reduits de chaque configuration
@@ -479,7 +491,8 @@ def evaluate(p, bases, batch):
         for basis in bases:
             basis["erreur"][lot] = np.sqrt(basis["erreur"][lot] / norm2["POD_seul"])          # domaine entier
             basis["projection"][lot] = np.sqrt(basis["projection"][lot] / norm2[basis["config"]])
-        print(f"  {min(start + batch, p.test.size)}/{p.test.size} sources de test, {time.perf_counter() - t0:.0f} s")
+        if sources is None:
+            print(f"  {min(start + batch, test.size)}/{test.size} sources de test, {time.perf_counter() - t0:.0f} s")
 
 
 def family_of(bases, config, method):
@@ -491,6 +504,42 @@ def pick_basis(family, tol):
     """Plus petite base dont le pire cas est <= tol, sinon la plus precise."""
     good = [b for b in family if b["erreur"].max() <= tol]
     return min(good, key=lambda b: b["N"]) if good else min(family, key=lambda b: b["erreur"].max())
+
+
+def smallest_basis(p, family, iR, candidates, tol, batch):
+    """Plus petite base d'une methode dont le pire cas est <= tol, a PRECISION_N modes pres : dichotomie sur N (svd,
+    rsvd) ou sur eps (qr, mortl), entre deux bases deja testees de `family`. Si aucune ne convient : la plus precise.
+
+    Les essais ne portent que sur les pires sources connues ; la base retenue est ensuite testee sur toutes les sources,
+    et la recherche reprend si elle echoue."""
+    family = sorted(family, key=lambda b: b["N"])
+    first = next((i for i, b in enumerate(family) if b["erreur"].max() <= tol), 0)
+    if first == 0:                                             # aucune ne convient, ou la plus petite convient deja
+        return pick_basis(family, tol)
+    method, (low, high) = family[0]["methode"], family[first - 1:first + 1]   # N trop petit, N suffisant
+    checked, sources = high, {worst_source(p, low), worst_source(p, high)}    # checked : testee sur toutes les sources
+    while True:
+        while high["N"] - low["N"] > PRECISION_N:
+            N, eps = (low["N"] + high["N"]) // 2, None
+            if method == "svd":
+                Phi = np.ascontiguousarray(high["Phi"][:, :N])     # bases emboitees : pas de nouvelle SVD
+            elif method == "rsvd":
+                Phi = build_single(p, method, iR, candidates, N)
+            else:
+                eps = np.sqrt(low["eps"] * high["eps"])
+                Phi = build_single(p, method, iR, candidates, eps)
+            if not low["N"] < Phi.shape[1] < high["N"]:
+                break
+            middle = dict(config=high["config"], methode=method, eps=eps, N=Phi.shape[1], Phi=Phi)
+            evaluate(p, [middle], batch, np.array(sorted(sources)))
+            low, high = (low, middle) if middle["erreur"].max() <= tol else (middle, high)
+        if high is checked:
+            return high
+        evaluate(p, [high], batch, p.test)
+        if high["erreur"].max() <= tol:
+            return high
+        sources.add(worst_source(p, high))
+        low, high = high, checked
 
 
 def worst_source(p, basis):
@@ -573,46 +622,55 @@ def results_rows(p, bases):
     return [dict(configuration=b["config"], methode=NOMS[b["methode"]], N=b["N"], eps=b["eps"],
                  erreur_pire_cas=b["erreur"].max(), erreur_moyenne=b["erreur"].mean(),
                  projection_pire_cas=b["projection"].max(), projection_moyenne=b["projection"].mean(),
-                 erreur_entrainement=b["erreur_entrainement"], x_s_pire_source_m=p.x_sources[worst_source(p, b)],
-                 temps_famille_bases_s=b["temps_famille"]) for b in bases]
+                 erreur_entrainement=b["erreur_entrainement"], x_s_pire_source_m=p.x_sources[worst_source(p, b)])
+            for b in bases]
 
 
-def timing_rows(p, bases, methods, t_train):
-    """Lignes de temps.csv : temps du SEM complet et du modele reduit pour chaque configuration et methode, avec la plus
-    petite base dont le pire cas est <= TOL_TEMPS. Hors ligne : simulations
-    d'entrainement + construction des bases + assemblage ; rentable quand il est amorti par le gain par source."""
+def timing_rows(p, a, bases, candidates, t_simulations):
+    """Lignes de temps.csv : cout de chaque methode avec sa plus petite base dont le pire cas est <= TOL_TEMPS.
+    Hors ligne (une fois) : simulations d'entrainement + construction de cette seule base + precalculs (operateurs
+    reduits, projection de la source). En ligne (par source) : pas de temps du modele reduit. Rentable quand le gain par
+    source a rembourse le hors ligne. Un seul thread."""
     rows = []
-    for config in p.configs:
-        for method in methods:
-            b = pick_basis(family_of(bases, config, method), TOL_TEMPS)
-            full, assembly, reduced = measure_times(p, b, REPETITIONS_TEMPS)
-            offline, error = t_train[method] + b["temps_famille"] + assembly, b["erreur"].max()
-            breakeven = int(np.ceil(offline / (full - reduced))) if reduced < full else "jamais"
-            rows.append(dict(configuration=config, methode=NOMS[method], N=b["N"], eps=b["eps"], erreur=error,
-                             cible_atteinte="oui" if error <= TOL_TEMPS else "non", t_sem_complet_s=full,
-                             t_modele_reduit_s=reduced, acceleration=full / reduced, hors_ligne_s=offline,
-                             rentable_a_partir_de_sources=breakeven))
+    for config, (_, iR) in p.configs.items():
+        for method in a.methode:
+            b = smallest_basis(p, family_of(bases, config, method), iR, candidates, TOL_TEMPS, a.taille_lot)
+            with threadpool_limits(1):
+                t0 = time.perf_counter()
+                build_single(p, method, iR, candidates, b["N"] if b["eps"] is None else b["eps"])
+                t_base = time.perf_counter() - t0
+                full, assembly, reduced = measure_times(p, b, REPETITIONS_TEMPS)
+            offline, error = t_simulations[method] + t_base + assembly, b["erreur"].max()
+            rows.append(dict(
+                configuration=config, methode=NOMS[method], N=b["N"], eps=b["eps"], erreur_pire_cas=error,
+                tolerance_atteinte="oui" if error <= TOL_TEMPS else "non", simulations_s=t_simulations[method],
+                construction_base_s=t_base, precalculs_s=assembly, hors_ligne_s=offline, en_ligne_ms=1e3 * reduced,
+                sem_complet_ms=1e3 * full, acceleration=full / reduced,
+                rentable_apres_sources=int(np.ceil(offline / (full - reduced))) if reduced < full else "jamais"))
+            print(f"  {config}, {NOMS[method]} : N = {b['N']}")
     return rows
 
 
 def print_timing(rows):
     """Affiche le tableau des temps de calcul (lignes de timing_rows)."""
-    print(f"\n=== Temps pour une source, plus petite base dont le pire cas est <= {TOL_TEMPS:g} (* : non atteint) ===")
-    print(f"{'configuration':>18s} {'methode':>8s} {'N':>5s} {'erreur':>9s}  {'SEM complet':>12s} {'reduit':>9s} "
-          f"{'acceleration':>13s} {'hors ligne':>11s}  rentable a partir de")
+    print(f"\n=== Temps, plus petit N dont le pire cas est <= {TOL_TEMPS:g} (* : non atteint) ; SEM complet "
+          f"{np.median([r['sem_complet_ms'] for r in rows]):.1f} ms par source ===")
+    print(f"{'configuration':>18s} {'methode':>8s} {'N':>5s} {'erreur':>9s}  {'simulations':>11s} {'base':>8s} "
+          f"{'precalculs':>10s} {'hors ligne':>10s} {'en ligne':>9s} {'gain':>7s}  rentable apres")
     for r in rows:
-        print(f"{r['configuration']:>18s} {r['methode']:>8s} {r['N']:5d} {r['erreur']:9.2e}"
-              f"{' ' if r['cible_atteinte'] == 'oui' else '*'} {r['t_sem_complet_s']:10.3f} s "
-              f"{r['t_modele_reduit_s']:7.3f} s {r['acceleration']:11.2f} x {r['hors_ligne_s']:9.1f} s  "
-              f"{r['rentable_a_partir_de_sources']}")
+        print(f"{r['configuration']:>18s} {r['methode']:>8s} {r['N']:5d} {r['erreur_pire_cas']:9.2e}"
+              f"{' ' if r['tolerance_atteinte'] == 'oui' else '*'} {r['simulations_s']:9.2f} s "
+              f"{r['construction_base_s']:6.2f} s {r['precalculs_s']:8.2f} s {r['hors_ligne_s']:8.2f} s "
+              f"{r['en_ligne_ms']:6.1f} ms {r['acceleration']:5.2f} x  {r['rentable_apres_sources']}")
 
 
-def write_csv(path, rows):
-    """Ecrit une liste de dictionnaires dans un CSV ; les cles du premier donnent les colonnes."""
+def write_csv(path, rows, fmt=".6e"):
+    """Ecrit une liste de dictionnaires dans un CSV ; les cles du premier donnent les colonnes, fmt le format des
+    reels."""
     with open(path, "w", newline="") as f:
         out = csv.DictWriter(f, rows[0])
         out.writeheader()
-        out.writerows({k: f"{v:.6e}" if isinstance(v, float) else v for k, v in row.items()} for row in rows)
+        out.writerows({k: format(v, fmt) if isinstance(v, float) else v for k, v in row.items()} for row in rows)
 
 
 # ============================================================ figures
@@ -648,8 +706,7 @@ def plot_errors(path, p, bases, methods):
             family = family_of(bases, config, method)
             ax_err.semilogy([b["N"] for b in family], [b["erreur"].max() for b in family], ls=ls, ms=5,
                             **STYLES[method], label=f"{NOMS[method]}, {config}")
-    ax_err.set(xlabel="taille de la base N", ylabel="erreur relative (pire source de test)",
-               title="Erreur du modele reduit, domaine entier")
+    ax_err.set(xlabel="taille de la base N", ylabel=ERREUR_REDUIT, title="Pire source de test")
     save_figure(fig, (ax, ax_err), path)
 
 
@@ -676,8 +733,9 @@ def plot_energy(path, bases, sigma, methods):
 
 
 def plot_error_vs_position(path, p, bases, methods):
-    """erreur_position_source.png : erreur de chaque source de test selon x_s, un panneau par configuration. Chaque
-    methode utilise sa plus petite base dont le pire cas est <= TOL_DEMO (pointilles)."""
+    """erreur_position_source.png : meme erreur que compressibilite.png, mais pour chaque source de test selon x_s, un
+    panneau par configuration. Chaque methode utilise sa plus petite base dont le pire cas est <= TOL_DEMO
+    (pointilles)."""
     fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
     for ax, config in zip(axes, p.configs):
         for x in p.x_sources[p.train]:
@@ -687,21 +745,21 @@ def plot_error_vs_position(path, p, bases, methods):
             b = pick_basis(family_of(bases, config, method), TOL_DEMO)
             ax.semilogy(p.x_sources[p.test], b["erreur"], **{**STYLES[method], "marker": None}, label=label(b))
         ax.set(xlabel="x_s (m) ; traits gris : sources d'entrainement", title=config)
-    axes[0].set_ylabel("erreur relative, domaine entier")
+    axes[0].set_ylabel(ERREUR_REDUIT)
     save_figure(fig, axes, path)
 
 
 def plot_error_vs_time(path, demos):
-    """erreur_temps.png, pire source de chaque methode : erreur instantanee et erreur cumulee depuis t = 0, une fois
-    l'onde partie."""
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5), sharex=True)
+    """erreur_temps.png, pire source de chaque methode : erreur cumulee de 0 a t, une fois l'onde partie. En
+    t = T_FINAL, c'est l'erreur des autres figures (ici sur tous les pas de temps au lieu des seuls snapshots)."""
+    fig, ax = plt.subplots(figsize=(8.5, 5.5))
     for method, d in demos.items():
-        for ax, err2, ref2 in ((axes[0], d.err2, d.ref2), (axes[1], np.cumsum(d.err2), np.cumsum(d.ref2))):
-            ok = ref2 > 1e-8 * ref2.max()
-            ax.semilogy(d.t[ok], np.sqrt(err2[ok] / ref2[ok]), **{**STYLES[method], "marker": None}, label=d.label)
-    axes[0].set(xlabel="t (s)", ylabel="erreur relative", title="Erreur instantanee")
-    axes[1].set(xlabel="t (s)", title="Erreur cumulee depuis t = 0")
-    save_figure(fig, axes, path)
+        err2, ref2 = np.cumsum(d.err2), np.cumsum(d.ref2)
+        ok = ref2 > 1e-8 * ref2.max()
+        ax.semilogy(d.t[ok], np.sqrt(err2[ok] / ref2[ok]), **{**STYLES[method], "marker": None}, label=d.label)
+    ax.set(xlabel="t (s)", ylabel=ERREUR_REDUIT,
+           title="Pire source de test, region_SEM+reduit, erreur cumulee de 0 a t")
+    save_figure(fig, [ax], path)
 
 
 def make_gif(path, p, demo, log):
@@ -752,7 +810,8 @@ def make_gif(path, p, demo, log):
 def run(a):
     """Etude complete : probleme, bases, erreurs, puis tableaux, figures, temps de calcul et GIF."""
     p = build_problem(a)
-    bases, sigma, t_train = build_bases(p, a)
+    candidates, t_simulations = training_snapshots(p, a)
+    bases, sigma = build_bases(p, a, candidates)
     evaluate(p, bases, a.taille_lot)
     print_errors(bases, p.configs, a.methode)
     write_csv(a.output / "resultats.csv", results_rows(p, bases))
@@ -766,9 +825,9 @@ def run(a):
                                            frame_steps) for method in a.methode}
     plot_error_vs_time(a.output / "erreur_temps.png", demos)
     if a.temps:
-        rows = timing_rows(p, bases, a.methode, t_train)
+        rows = timing_rows(p, a, bases, candidates, t_simulations)
         print_timing(rows)
-        write_csv(a.output / "temps.csv", rows)
+        write_csv(a.output / "temps.csv", rows, ".3g")
     if a.gif:
         for method, demo in demos.items():
             make_gif(a.output / f"propagation_{method}_lineaire.gif", p, demo, log=False)
@@ -794,10 +853,10 @@ class Tee:
             stream.flush()
 
 
-def run_logged(run, a):
-    """Lance run(a) ; tout ce qui s'affiche est aussi ecrit dans a.output/execution.log."""
+def run_logged(run, a, log_name="execution.log"):
+    """Lance run(a) ; tout ce qui s'affiche est aussi ecrit dans a.output/log_name."""
     a.output.mkdir(parents=True, exist_ok=True)
-    with open(a.output / "execution.log", "w") as log, redirect_stdout(Tee(sys.stdout, log)):
+    with open(a.output / log_name, "w") as log, redirect_stdout(Tee(sys.stdout, log)):
         run(a)
 
 

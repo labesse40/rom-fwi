@@ -401,8 +401,9 @@ def gram_schmidt_depot(solver: SEM2DSolver, candidates: list[Array], eps: float,
     Utilise un AcousticSolver2DRom (meme maillage, modele et bords que ``solver``) et ses methodes, telles que la
     FWI MOR-TL les appelle pendant la propagation :
       * gram_schmidt_mpi_buffer(ordre) : Gram-Schmidt tronque en norme R (raideur, <u, v>_R = u^T R v), par
-        paquets de ``buffer_size`` snapshots, CGS2. Un candidat v est garde si ||v - P v||_R^2 > eps ||v||_R^2,
-        P projection sur la base DEJA construite pour le MEME ordre ; les vecteurs sont stockes en float32 ;
+        paquets de ``buffer_size`` snapshots, CGS2 puis Cholesky. Un candidat v est garde si
+        ||v - P v||_R^2 > eps ||v||_R^2, P projection sur la base DEJA construite pour le MEME ordre ; les
+        vecteurs sont stockes en float32 ;
       * create_final_basis : tous les ordres reunis, tries par instant de capture, puis Gram-Schmidt modifie final
         (vecteur ecarte si sa norme R residuelle au carre est < eps).
 

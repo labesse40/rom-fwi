@@ -1,19 +1,19 @@
 Maillage : 81 x 121 noeuds, degre 4, 4.3 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
 Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
-Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda(f0) = 80 m
+Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda_0 = 80 m
 Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
-  region_SEM+reduit, SVD : 11 bases en 6.7 s
-  region_SEM+reduit, QR-MOR : 4 bases en 11.7 s
-  region_SEM+reduit, rSVD : 11 bases en 20.9 s
-  region_SEM+reduit, MOR-TL : 4 bases en 33.5 s
-  POD_seul, SVD : 11 bases en 7.7 s
-  POD_seul, QR-MOR : 4 bases en 17.3 s
-  POD_seul, rSVD : 11 bases en 24.3 s
-  POD_seul, MOR-TL : 4 bases en 50.2 s
-  45/180 sources de test, 244 s
-  90/180 sources de test, 488 s
-  135/180 sources de test, 740 s
-  180/180 sources de test, 981 s
+  region_SEM+reduit, SVD : 11 bases
+  region_SEM+reduit, QR-MOR : 6 bases
+  region_SEM+reduit, rSVD : 11 bases
+  region_SEM+reduit, MOR-TL : 4 bases
+  POD_seul, SVD : 11 bases
+  POD_seul, QR-MOR : 6 bases
+  POD_seul, rSVD : 11 bases
+  POD_seul, MOR-TL : 4 bases
+  45/180 sources de test, 124 s
+  90/180 sources de test, 252 s
+  135/180 sources de test, 380 s
+  180/180 sources de test, 502 s
 
 === region_SEM+reduit : erreur relative sur les sources de test ===
  methode     eps     N   pire cas    moyenne  projection  entrainement
@@ -31,7 +31,9 @@ Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
   QR-MOR   1e-01   159   4.89e-01   2.66e-01    1.77e-01      1.06e-01
   QR-MOR   1e-02   306   1.40e-01   4.38e-02    4.43e-02      1.82e-02
   QR-MOR   1e-03   454   2.49e-02   5.00e-03    7.65e-03      2.75e-03
-  QR-MOR   1e-04   580   5.56e-03   9.66e-04    1.94e-03      6.30e-04
+  QR-MOR   1e-04   579   5.34e-03   9.43e-04    1.92e-03      6.24e-04
+  QR-MOR   1e-05   693   1.44e-03   2.03e-04    5.35e-04      1.60e-04
+  QR-MOR   1e-06   789   4.03e-04   4.20e-05    1.43e-04      3.96e-05
     rSVD             1   1.35e+00   1.32e+00    9.76e-01      9.35e-01
     rSVD             5   1.30e+00   1.27e+00    8.29e-01      7.48e-01
     rSVD            10   1.20e+00   1.10e+00    7.00e-01      5.84e-01
@@ -46,12 +48,12 @@ Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
   MOR-TL   1e-01   272   2.21e-01   9.43e-02    6.42e-02      3.35e-02
   MOR-TL   1e-02   529   2.22e-02   3.75e-03    6.11e-03      2.04e-03
   MOR-TL   1e-03   776   5.72e-04   9.33e-05    2.20e-04      7.25e-05
-  MOR-TL   1e-04  1038   1.02e-04   1.24e-05    3.46e-05      1.01e-05
+  MOR-TL   1e-04  1039   9.46e-05   1.17e-05    3.19e-05      9.37e-06
 Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
      SVD : 150, 300, 500, 800
-  QR-MOR : 454, 580, -, -
+  QR-MOR : 454, 579, 789, -
     rSVD : 150, 300, 500, 800
-  MOR-TL : 529, 776, 776, -
+  MOR-TL : 529, 776, 776, 1039
 
 === POD_seul : erreur relative sur les sources de test ===
  methode     eps     N   pire cas    moyenne  projection  entrainement
@@ -69,7 +71,9 @@ Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
   QR-MOR   1e-01   217   4.78e-01   2.29e-01    1.56e-01      7.94e-02
   QR-MOR   1e-02   412   1.21e-01   2.96e-02    2.91e-02      1.06e-02
   QR-MOR   1e-03   589   2.38e-02   3.55e-03    6.15e-03      1.96e-03
-  QR-MOR   1e-04   744   4.58e-03   5.50e-04    1.35e-03      3.99e-04
+  QR-MOR   1e-04   742   5.64e-03   6.39e-04    1.55e-03      4.49e-04
+  QR-MOR   1e-05   883   1.44e-03   1.40e-04    4.10e-04      1.17e-04
+  QR-MOR   1e-06  1005   4.11e-04   3.22e-05    1.16e-04      3.16e-05
     rSVD             1   1.04e+00   1.03e+00    9.83e-01      9.52e-01
     rSVD             5   1.01e+00   9.55e-01    8.82e-01      8.14e-01
     rSVD            10   9.42e-01   9.10e-01    7.82e-01      6.87e-01
@@ -84,22 +88,30 @@ Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
   MOR-TL   1e-01   358   2.73e-01   9.85e-02    5.89e-02      2.81e-02
   MOR-TL   1e-02   690   1.65e-02   2.49e-03    4.04e-03      1.27e-03
   MOR-TL   1e-03   996   6.27e-04   7.71e-05    1.82e-04      5.53e-05
-  MOR-TL   1e-04  1319   8.00e-05   8.45e-06    2.22e-05      6.21e-06
+  MOR-TL   1e-04  1326   8.84e-05   8.46e-06    2.27e-05      6.20e-06
 Plus petit N dont le pire cas est <= 0.1, 0.01, 0.001, 0.0001 :
      SVD : 300, 500, 500, 800
-  QR-MOR : 589, 744, -, -
+  QR-MOR : 589, 742, 1005, -
     rSVD : 300, 500, 500, 800
-  MOR-TL : 690, 996, 996, 1319
+  MOR-TL : 690, 996, 996, 1326
+  region_SEM+reduit, SVD : N = 384
+  region_SEM+reduit, QR-MOR : N = 727
+  region_SEM+reduit, rSVD : N = 384
+  region_SEM+reduit, MOR-TL : N = 725
+  POD_seul, SVD : N = 484
+  POD_seul, QR-MOR : N = 928
+  POD_seul, rSVD : N = 487
+  POD_seul, MOR-TL : N = 936
 
-=== Temps pour une source, plus petite base dont le pire cas est <= 0.001 (* : non atteint) ===
-     configuration  methode     N    erreur   SEM complet    reduit  acceleration  hors ligne  rentable a partir de
- region_SEM+reduit      SVD   500  1.46e-04       0.074 s   0.100 s        0.74 x       8.1 s  jamais
- region_SEM+reduit   QR-MOR   580  5.56e-03*      0.073 s   0.123 s        0.59 x      13.2 s  jamais
- region_SEM+reduit     rSVD   500  1.47e-04       0.073 s   0.101 s        0.73 x      22.3 s  jamais
- region_SEM+reduit   MOR-TL   776  5.72e-04       0.072 s   0.199 s        0.36 x      36.3 s  jamais
-          POD_seul      SVD   500  8.43e-04       0.072 s   0.062 s        1.16 x       9.1 s  903
-          POD_seul   QR-MOR   744  4.58e-03*      0.073 s   0.138 s        0.53 x      19.1 s  jamais
-          POD_seul     rSVD   500  9.04e-04       0.072 s   0.062 s        1.15 x      25.7 s  2697
-          POD_seul   MOR-TL   996  6.27e-04       0.072 s   0.254 s        0.28 x      53.7 s  jamais
+=== Temps, plus petit N dont le pire cas est <= 0.001 (* : non atteint) ; SEM complet 75.3 ms par source ===
+     configuration  methode     N    erreur  simulations     base precalculs hors ligne  en ligne    gain  rentable apres
+ region_SEM+reduit      SVD   384  9.51e-04       1.07 s   6.45 s     0.20 s     7.72 s   76.7 ms  0.98 x  jamais
+ region_SEM+reduit   QR-MOR   727  9.70e-04       1.07 s   6.74 s     0.71 s     8.52 s  193.4 ms  0.39 x  jamais
+ region_SEM+reduit     rSVD   384  9.39e-04       1.07 s   2.33 s     0.20 s     3.60 s   77.0 ms  0.98 x  jamais
+ region_SEM+reduit   MOR-TL   725  9.08e-04       2.16 s   8.74 s     0.70 s    11.59 s  191.7 ms  0.40 x  jamais
+          POD_seul      SVD   484  9.95e-04       1.07 s   7.28 s     0.36 s     8.70 s   61.6 ms  1.21 x  689
+          POD_seul   QR-MOR   928  8.65e-04       1.07 s  10.17 s     1.29 s    12.52 s  226.4 ms  0.34 x  jamais
+          POD_seul     rSVD   487  9.95e-04       1.07 s   3.54 s     0.37 s     4.98 s   64.4 ms  1.17 x  460
+          POD_seul   MOR-TL   936  8.26e-04       2.16 s  13.00 s     1.30 s    16.46 s  225.9 ms  0.33 x  jamais
 
-Figures et donnees : /tmp/claude-1000/s/367034297681/scratchpad/full2
+Figures et donnees : /home/quentin/Documents/rom-fwi/tests_compressibilite_position_source/compressibilite_wave_equation_results
