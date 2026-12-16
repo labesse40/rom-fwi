@@ -651,11 +651,12 @@ class AcousticSolver2DRom(AcousticSolver2D):
           classical GS in exact arithmetic, same predicate;
         * accepted residuals are materialized from the actual vectors
           and get one immediate reorthogonalization pass (CGS2; Giraud
-          et al.) against the full current set, batched as one more
-          GEMM + allreduce. This replaces the old periodic full
-          reorthogonalization sweeps (O(m^2 n) each), which dominated
-          the build cost at scale; the final MGS in create_final_basis
-          remains the end-of-build safety pass.
+          et al.) against the stored basis, then a Cholesky QR of the
+          block itself, batched as one more GEMM + allreduce. This
+          replaces the old periodic full reorthogonalization sweeps
+          (O(m^2 n) each), which dominated the build cost at scale; the
+          final MGS in create_final_basis remains the end-of-build
+          safety pass.
 
         Rows are stored in the local (owned-columns) layout; only the
         owned part of every inner product is ever read, matching the
@@ -716,16 +717,20 @@ class AcousticSolver2DRom(AcousticSolver2D):
                 Racc[idx] -= D[acc[jdx], acc[idx]] * Racc[jdx]
             Racc[idx] /= np.sqrt(h_piv[idx])
 
-        # ---- CGS2: one immediate reorthogonalization against [Q; q_<idx]
+        # ---- CGS2: one immediate reorthogonalization, against Q, then
+        # inside the block by Cholesky QR. G2 holds the overlaps of the rows
+        # BEFORE this correction: subtracting them row after row against
+        # already corrected rows only squares the in-block error, which then
+        # grows from buffer to buffer (wrong bases for small epsilon_gs).
         if ka:
             W2 = self._r_matvec_owned(Racc, comm)             # (ka, n_own)
             C2 = comm.allreduce(Q @ W2.T) if m else np.zeros((0, ka))
             G2 = comm.allreduce(Racc @ W2.T)                # (ka, ka)
-            for idx in range(ka):
-                if m:
-                    Racc[idx] -= C2[:, idx] @ Q
-                if idx:
-                    Racc[idx] -= G2[:idx, idx] @ Racc[:idx]
+            if m:
+                Racc -= C2.T @ Q
+            # Gram matrix of the rows once projected: G2 - C2^T C2 = L L^T
+            L2 = scipy.linalg.cholesky(G2 - C2.T @ C2, lower=True)
+            Racc = scipy.linalg.solve_triangular(L2, Racc, lower=True)
             # re-normalize with the actual residual norms
             W3 = self._r_matvec_owned(Racc, comm)
             n3 = comm.allreduce(np.einsum('ij,ij->i', Racc, W3))
