@@ -188,6 +188,36 @@ class TestGramSchmidtBuffer:
         Gram = Q @ Rn @ Q.T
         assert np.allclose(Gram, np.eye(Gram.shape[0]), atol=1e-8)
 
+    def test_basis_does_not_depend_on_the_buffer_size(self, solver, monkeypatch):
+        """Nearly dependent consecutive snapshots (a slowly moving pulse) and
+        small thresholds: the basis stays orthonormal, keeps the same size and
+        represents every snapshot to epsilon, whatever the buffer size."""
+        s = solver
+        nodes = s.subdomain.nodes_list
+        Rn = s.R[np.ix_(nodes, nodes)]
+        n_side = int(np.sqrt(len(nodes)))
+        x, y = np.meshgrid(*[np.linspace(0.0, 1.0, n_side)] * 2)
+        snaps = np.array([np.exp(-((x - c) ** 2 + (y - 0.5) ** 2) / 0.01).ravel()
+                          for c in np.linspace(0.2, 0.8, 200)], dtype=np.float32)
+        S = snaps[:, nodes].astype(np.float64)
+        norms = np.einsum("ij,ij->i", S, (Rn @ S.T).T)
+        for eps in (1e-3, 1e-5):
+            monkeypatch.setattr(s, "epsilon_gs", eps)
+            sizes = []
+            for nb in (1, 4, 12):
+                _reset_state(s)
+                for first in range(0, len(snaps), nb):
+                    block = snaps[first:first + nb]
+                    s.buffer_rom[0, :len(block)] = block
+                    s.buffer_iter[0] = len(block)
+                    s.gram_schmidt_mpi_buffer(0, COMM)
+                sizes.append(int(s.size_rom_frechet[0]))
+                Q = s.phi_frechet[0, :sizes[-1]][:, nodes].astype(np.float64)
+                assert np.allclose(Q @ (Rn @ Q.T), np.eye(len(Q)), atol=1e-6)
+                res = S - (S @ (Rn @ Q.T)) @ Q
+                ratio = np.einsum("ij,ij->i", res, (Rn @ res.T).T) / norms
+                assert ratio.max() <= eps * (1 + 1e-2)
+            assert sizes[0] == sizes[1] == sizes[2] > 5
 
 
 class TestFinalBasis:
