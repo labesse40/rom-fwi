@@ -1,5 +1,5 @@
-"""Tests de grassmann.py (donnees synthetiques), puis de grassmann_wave_equation.py et erreur_distance_sources.py
-(donnees synthetiques et petit probleme de test_compressibilite_wave_equation.py).
+"""Tests de grassmann.py (donnees synthetiques), puis de grassmann_wave_equation.py, erreur_frequence.py et
+erreur_distance_sources.py (donnees synthetiques et petit probleme de test_compressibilite_wave_equation.py).
 pytest test_grassmann.py
 """
 import csv
@@ -10,6 +10,7 @@ import scipy.linalg as sla
 
 import compressibilite_wave_equation as cw
 import erreur_distance_sources as ed
+import erreur_frequence as ef
 import grassmann as gr
 import grassmann_wave_equation as gw
 from test_compressibilite_wave_equation import OPTIONS, _problem
@@ -359,58 +360,19 @@ def test_full_study_writes_consistent_results(tmp_path, monkeypatch):
     monkeypatch.setattr(gw, "BASES_ROM", {"grassmann_2": (4,), "paire": (4, 10), "globale": (10, 40, 10 ** 6)})
     monkeypatch.setattr(gw, "SOURCES_TEMPS", 2)
     monkeypatch.setattr(gw, "REPETITIONS_TEMPS", 1)
-    a = cw.parse_args([*OPTIONS, *DENSE, "--output", str(tmp_path)])
+    a = gw.parse_args([*OPTIONS, *DENSE, "--output", str(tmp_path)])
+    assert a.output == tmp_path / "n_train_17"
     cw.run_logged(gw.run, a)
     for name in ("erreur_N.png", "energie_cumulee.png", "erreur_position.png", "angles.png", "resultats.csv",
                  "erreur_cout.png"):
-        assert (tmp_path / name).stat().st_size > 0, name
-    with open(tmp_path / "modele_reduit.csv") as f:
+        assert (a.output / name).stat().st_size > 0, name
+    with open(a.output / "modele_reduit.csv") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 2 * 5                                  # 2 configurations ; N trop grand ignore
     for config in ("region_SEM+reduit", "POD_seul"):           # la base globale converge avec N
         e10, e40 = (float(r["erreur_pire_cas"]) for r in rows
                     if r["configuration"] == config and r["methode"] == "globale")
         assert e40 < 0.2 * e10, config
-
-
-def test_smallest_size_interpolates_between_sizes():
-    sizes, errors = [10, 20, 40], [1e-1, 1e-2, 1e-4]
-    assert np.isclose(gw.smallest_size(sizes, errors, 1e-2), 20)
-    assert np.isclose(gw.smallest_size(sizes, errors, 1e-3), 20 * np.sqrt(2))          # milieu en log-log
-    assert gw.smallest_size(sizes, errors, 0.5) == 10
-    assert np.isnan(gw.smallest_size(sizes, errors, 1e-6))
-    assert gw.smallest_size(sizes, [np.nan, 1e-2, 1e-4], 5e-2) == 20
-
-
-@pytest.mark.parametrize("options", [(), OPTIONS])
-def test_region_and_sources_do_not_depend_on_frequency(options):
-    a = cw.parse_args([*options])
-    ref = cw.build_problem(a)
-    for ratio in (0.5, 1.0, 1.5):
-        b = gw.at_frequency(a, ratio * a.f0, ref.region)
-        p = cw.build_problem(b)
-        assert np.allclose(p.region, ref.region) and np.allclose(p.x_sources, ref.x_sources)
-        if a.geometrie == "bloc":                              # lambda_0 = c_sable / f0, meme si la region est imposee
-            assert np.isclose(p.lam, ref.lam / ratio)
-        # jamais moins de noeuds par longueur d'onde, ni de snapshots par periode
-        assert b.f0 / b.elements[0] <= a.f0 / a.elements[0] and b.f0 / b.n_snapshots <= a.f0 / a.n_snapshots
-
-
-def test_frequency_study(tmp_path, monkeypatch):
-    """A la frequence de reference, memes erreurs que l'etude selon N ; a N fixe, l'erreur de la base globale
-    augmente avec f0."""
-    monkeypatch.setattr(gw, "N_FREQUENCE", (5, 10, 20))
-    monkeypatch.setattr(gw, "N_FIGURE", 10)
-    a = gw.parse_args([*OPTIONS, *DENSE, "--output", str(tmp_path), "--frequences", "4", "2"])
-    assert a.frequences == [2, 4] and a.output == tmp_path / "n_train_17"
-    cw.run_logged(gw.study_frequency, a)
-    assert (a.output / "erreur_frequence.png").stat().st_size > 0
-    with open(a.output / "erreur_frequence.csv") as f:
-        rows = {(float(r["f0"]), r["methode"], int(r["N"])): float(r["erreur_pire_cas"]) for r in csv.DictReader(f)}
-    stats = gw.summarize(gw.projection_data(cw.build_problem(a), a.taille_lot, (5, 10))[-1])
-    for m, st in stats.items():
-        assert np.isclose(rows[4, m, 10], st[1, 0], rtol=1e-3, equal_nan=True), m
-    assert rows[2, "globale", 10] < rows[4, "globale", 10]
 
 
 def test_coordinates_by_size_match_truncated_interpolators():
@@ -426,6 +388,39 @@ def test_coordinates_by_size_match_truncated_interpolators():
             for n, Y in zip(sizes, coordinates):
                 reference = gr.GrassmannInterpolator(mu, [P[:, :n] for P in bases], w, k, 0.0, fallback=True)
                 assert Y.shape[1] == n and _gap(block.Q @ Y, reference(x), w) < 1e-11
+
+
+# --------------------------------------------------- erreur_frequence.py
+@pytest.mark.parametrize("options", [(), OPTIONS])
+def test_region_and_sources_do_not_depend_on_frequency(options):
+    a = cw.parse_args([*options])
+    ref = cw.build_problem(a)
+    for ratio in (0.5, 1.0, 1.5):
+        b = ef.at_frequency(a, ratio * a.f0, ref.region)
+        p = cw.build_problem(b)
+        assert np.allclose(p.region, ref.region) and np.allclose(p.x_sources, ref.x_sources)
+        if a.geometrie == "bloc":                              # lambda_0 = c_sable / f0, meme si la region est imposee
+            assert np.isclose(p.lam, ref.lam / ratio)
+        # jamais moins de noeuds par longueur d'onde, ni de snapshots par periode
+        assert b.f0 / b.elements[0] <= a.f0 / a.elements[0] and b.f0 / b.n_snapshots <= a.f0 / a.n_snapshots
+
+
+def test_frequency_study(tmp_path, monkeypatch):
+    """A la frequence de reference, memes erreurs que l'etude selon N ; a N fixe, l'erreur de la base globale
+    augmente avec f0."""
+    monkeypatch.setattr(ef, "N_TRAIN", 17)
+    a = ef.parse_args([*OPTIONS, "--n-sources", "33", "--n-train", "5", "--output", str(tmp_path),
+                       "--N", "10", "5", "--frequences", "4", "2"])
+    assert a.frequences == [2, 4] and a.N == [5, 10] and a.n_train == 17       # --n-train est sans effet
+    cw.run_logged(ef.run, a)
+    for n in a.N:
+        assert (tmp_path / f"erreur_frequence_N{n}.png").stat().st_size > 0
+    with open(tmp_path / "resultats.csv") as f:
+        rows = {(float(r["f0"]), r["methode"], int(r["N"])): float(r["erreur_pire_cas"]) for r in csv.DictReader(f)}
+    stats = gw.summarize(gw.projection_data(cw.build_problem(a), a.taille_lot, a.N)[-1])
+    for m, st in stats.items():
+        assert np.allclose([rows[4, m, n] for n in a.N], st[:, 0], rtol=1e-3, equal_nan=True), m
+    assert rows[2, "globale", 10] < rows[4, "globale", 10]
 
 
 # --------------------------------------------------- erreur_distance_sources.py

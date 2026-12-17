@@ -24,26 +24,17 @@ Bases comparees, a taille N egale :
    Il ne comprend pas la reconstruction du champ sur tous les ddl. Hors ligne : simulations d'entrainement, POD et tous
    les precalculs.
 
-3. Avec --frequences, a la place de 1 et 2 : erreur de projection selon la frequence f0 de l'ondelette. La region SEM,
-   les sources et la duree sont les memes a toutes les frequences. Au-dessus de --f0 (frequence de reference), le
-   maillage et les snapshots sont raffines, pour garder au moins autant de noeuds par longueur d'onde et de snapshots
-   par periode.
-
     python grassmann_wave_equation.py
     python grassmann_wave_equation.py --n-train 40
-    python grassmann_wave_equation.py --frequences                (celles de FREQUENCES)
-    python grassmann_wave_equation.py --frequences 5 15 30
 
 Les options du probleme sont celles de compressibilite_wave_equation.py (celles qui ne concernent que ses methodes, ses
 temps ou ses GIF sont sans effet ici). Resultats dans grassmann_wave_equation_results/n_train_<--n-train>/ (--output
 remplace grassmann_wave_equation_results, le sous-dossier reste) :
     projection       erreur_N.png, energie_cumulee.png, erreur_position.png, angles.png, resultats.csv ;
     modele reduit    erreur_cout.png, modele_reduit.csv ;
-    frequence        erreur_frequence.png, erreur_frequence.csv, execution_frequence.log (avec --frequences) ;
     execution.log    tout ce qui s'affiche.
 Tests : pytest test_grassmann.py
 """
-import argparse
 import time
 from types import SimpleNamespace
 
@@ -66,10 +57,6 @@ NOEUDS = (2, 4, 6)         # nombres k de sources voisines interpolees
 MARGE = 0.0                # angles principaux acceptes jusqu'a pi/2 - MARGE (rad) ; 0 : l'interpolation a 2 voisins est
                            # toujours possible, donc le repli aussi ; > 0 : le calcul peut s'arreter sur une erreur
 ECARTS_MAX = 6             # angles entre les sources d'entrainement i et i + k, k = 1..ECARTS_MAX
-# Etude en frequence (--frequences)
-FREQUENCES = (5.0, 10.0, 15.0, 20.0, 25.0, 30.0)       # frequences centrales f0 (Hz)
-N_FREQUENCE = (5, 10, 20, 30, 45, 60, 80, 100, 120, 150, 200, 300, 500, 800)   # tailles N essayees, dont N_FIGURE
-TOL_FREQUENCE = 5e-2       # erreur a atteindre pour le panneau "plus petit N"
 # Modele reduit : tailles N essayees pour chaque methode
 BASES_ROM = {"grassmann_2": (45, 60, 80), "grassmann_4": (45, 60, 80), "grassmann_6": (45, 60, 80),
              "paire": (45, 60, 80, 150), "globale": (80, 150, 300, 500)}
@@ -446,26 +433,6 @@ def plot_error_vs_cost(path, rows, t_sem):
     cw.save_figure(fig, axes[0], path)
 
 
-def plot_error_vs_frequency(path, rows):
-    """erreur_frequence.png, pire source de test : a gauche, erreur selon f0 a N = N_FIGURE ; a droite, plus petit N
-    dont l'erreur est <= TOL_FREQUENCE (pas de point si aucun N essaye ne suffit). rows : lignes du CSV."""
-    fig, (ax_err, ax_n) = plt.subplots(1, 2, figsize=(14, 5.5))
-    frequencies = list(dict.fromkeys(r["f0"] for r in rows))
-    for m in dict.fromkeys(r["methode"] for r in rows):
-        mine = {f: [r for r in rows if r["methode"] == m and r["f0"] == f] for f in frequencies}
-        fixed = [next(r["erreur_pire_cas"] for r in mine[f] if r["N"] == N_FIGURE) for f in frequencies]
-        ax_err.semilogy(frequencies, fixed, "o-", color=COULEURS.get(m), label=m)
-        needed = [smallest_size([r["N"] for r in mine[f]], [r["erreur_pire_cas"] for r in mine[f]], TOL_FREQUENCE)
-                  for f in frequencies]
-        ax_n.semilogy(frequencies, needed, "o-", color=COULEURS.get(m), label=m)
-    ax_err.axhline(TOL_FREQUENCE, color="k", ls=":", lw=1)
-    ax_err.set(xlabel="frequence centrale f0 (Hz)", ylabel=ERREUR_PROJECTION)
-    ax_err.set_title(f"Pire source de test, N = {N_FIGURE}")
-    ax_n.set(xlabel="frequence centrale f0 (Hz)", ylabel="taille de la base N")
-    ax_n.set_title(f"Plus petit N dont l'erreur est <= {TOL_FREQUENCE:g} (pire source de test)")
-    cw.save_figure(fig, (ax_err, ax_n), path)
-
-
 # ============================================================ programme principal
 def projection_data(p, batch, n_bases):
     """Bases d'entrainement et erreurs de projection sur les sources de test : (bases, valeurs singulieres, poids w,
@@ -492,48 +459,6 @@ def study_projection(p, a):
     plot_angles(a.output / "angles.png", bases[0], w, np.diff(p.x_sources[p.train]).mean(), p.lam)
 
 
-def at_frequency(a, f0, region):
-    """Options du probleme a la frequence f0 : region SEM imposee, maillage et snapshots raffines si f0 > a.f0."""
-    ratio = max(f0 / a.f0, 1.0)
-    factor = int(np.ceil(ratio - 1e-9))                        # entier : la region reste calee sur les elements
-    return argparse.Namespace(**{**vars(a), "f0": f0, "bloc": region, "y_separation": region[2],
-                                 "elements": [factor * n for n in a.elements],
-                                 "n_snapshots": int(np.ceil(ratio * a.n_snapshots - 1e-9))})
-
-
-def smallest_size(sizes, errors, tol):
-    """Plus petit N dont l'erreur est <= tol, interpole (en log-log) entre les tailles essayees ; nan si aucune."""
-    good = np.flatnonzero(np.asarray(errors) <= tol)
-    if good.size == 0:
-        return np.nan
-    i = good[0]
-    if i == 0 or not np.isfinite(errors[i - 1]):
-        return float(sizes[i])
-    (e0, e1), (n0, n1) = np.log(errors[i - 1:i + 1]), np.log(sizes[i - 1:i + 1])
-    return float(np.exp(n0 + (n1 - n0) * (np.log(tol) - e0) / (e1 - e0)))
-
-
-def study_frequency(a):
-    """Erreur de projection selon la frequence : une etude par frequence de a.frequences, puis tableau et figure."""
-    print(f"Probleme de reference, f0 = {a.f0:g} Hz")
-    region, rows = cw.build_problem(a).region, []
-    for f0 in a.frequences:
-        print(f"\n=== f0 = {f0:g} Hz ===")
-        p = cw.build_problem(at_frequency(a, f0, region))
-        for m, st in summarize(projection_data(p, a.taille_lot, N_FREQUENCE)[-1]).items():
-            rows += [dict(f0=f0, methode=m, N=n, erreur_pire_cas=worst, erreur_moyenne=mean)
-                     for n, (worst, mean) in zip(N_FREQUENCE, st)]
-        cw.write_csv(a.output / "erreur_frequence.csv", rows)  # a chaque frequence : rien n'est perdu si on arrete
-    plot_error_vs_frequency(a.output / "erreur_frequence.png", rows)
-    print(f"\nErreur de projection, pire source de test, N = {N_FIGURE}")
-    methods = list(dict.fromkeys(r["methode"] for r in rows))
-    print(f"{'f0 (Hz)':>8s}" + "".join(f"{m:>13s}" for m in methods))
-    for f0 in a.frequences:
-        print(f"{f0:8g}" + "".join(f"{r['erreur_pire_cas']:13.2e}" for r in rows
-                                   if r["f0"] == f0 and r["N"] == N_FIGURE))
-    print(f"\nFigures et donnees : {a.output.resolve()}")
-
-
 def run(a):
     """Etude complete : projection, puis modele reduit."""
     p = cw.build_problem(a)
@@ -547,19 +472,12 @@ def run(a):
 
 
 def parse_args(argv=None):
-    """Options de compressibilite_wave_equation.py, plus --frequences (None si absente)."""
-    mine = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    mine.add_argument("--frequences", type=float, nargs="*")
-    mine, others = mine.parse_known_args(argv)
-    a = cw.parse_args(others, sortie=SORTIE)
-    a.frequences = mine.frequences if mine.frequences is None else sorted(mine.frequences or FREQUENCES)
-    a.output /= f"n_train_{a.n_train}"                     # un sous-dossier par nombre de sources d'entrainement
+    """Options de compressibilite_wave_equation.py, avec un sous-dossier de resultats par nombre de sources
+    d'entrainement."""
+    a = cw.parse_args(argv, sortie=SORTIE)
+    a.output /= f"n_train_{a.n_train}"
     return a
 
 
 if __name__ == "__main__":
-    args = parse_args()
-    if args.frequences:
-        cw.run_logged(study_frequency, args, "execution_frequence.log")   # garde le journal de l'etude complete
-    else:
-        cw.run_logged(run, args)
+    cw.run_logged(run, parse_args())
