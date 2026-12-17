@@ -4,30 +4,6 @@ Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
 Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda_0 = 80 m
 Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
 
-=== f0 = 1 Hz ===
-Maillage : 81 x 121 noeuds, degre 4, 64.0 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
-Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
-Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda_0 = 1200 m
-Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
-  45/180 sources de test
-  90/180 sources de test
-  135/180 sources de test
-  180/180 sources de test
-  grassmann_6, N = 45 : repli sur 2 voisins pour 6 sources
-  grassmann_6, N = 80 : repli sur 2 voisins pour 4 sources
-
-=== f0 = 2 Hz ===
-Maillage : 81 x 121 noeuds, degre 4, 32.0 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
-Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
-Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda_0 = 600 m
-Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
-  45/180 sources de test
-  90/180 sources de test
-  135/180 sources de test
-  180/180 sources de test
-  grassmann_6, N = 60 : repli sur 2 voisins pour 2 sources
-  grassmann_6, N = 80 : repli sur 2 voisins pour 6 sources
-
 === f0 = 3 Hz ===
 Maillage : 81 x 121 noeuds, degre 4, 21.3 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
 Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
@@ -181,12 +157,10 @@ Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
 
 Erreur de projection, pire source de test, N = 45
  f0 (Hz)       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
-       1     5.69e-07     7.49e-04     6.46e-04     1.23e-03     1.20e-02     1.09e-04     3.76e-06
-       2     1.38e-07     9.56e-04     9.03e-04     2.10e-03     1.44e-02     7.29e-05     1.91e-06
-       3     1.21e-07     2.12e-03     3.61e-03     4.48e-03     2.25e-02     1.76e-04     9.66e-05
+       3     1.22e-07     2.12e-03     3.61e-03     4.48e-03     2.25e-02     1.76e-04     9.66e-05
        4     1.16e-07     3.97e-03     6.10e-03     7.65e-03     3.05e-02     3.54e-04     1.61e-03
-       5     1.31e-07     5.49e-03     1.09e-02     1.37e-02     3.84e-02     6.50e-04     7.31e-03
-       6     1.67e-07     6.34e-03     1.10e-02     2.00e-02     4.62e-02     9.74e-04     1.77e-02
+       5     1.30e-07     5.49e-03     1.09e-02     1.37e-02     3.84e-02     6.50e-04     7.31e-03
+       6     1.64e-07     6.34e-03     1.10e-02     2.00e-02     4.62e-02     9.74e-04     1.77e-02
        7     2.02e-06     6.90e-03     1.11e-02     2.45e-02     5.42e-02     1.72e-03     3.21e-02
        8     2.55e-05     7.16e-03     9.99e-03     4.92e-02     6.26e-02     3.83e-03     4.99e-02
        9     2.03e-04     7.73e-03     9.90e-03     6.44e-02     7.05e-02     7.34e-03     6.88e-02
@@ -199,14 +173,12 @@ Erreur de projection, pire source de test, N = 45
 
 Erreur de projection, pire source de test, N = 60
  f0 (Hz)       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
-       1     1.99e-07     9.70e-04     1.04e-03     1.81e-03     1.20e-02     1.04e-04     2.65e-06
-       2     5.79e-08     9.98e-04     5.41e-04     2.93e-03     1.44e-02     6.81e-05     9.14e-07
-       3     5.50e-08     2.18e-03     3.57e-03     4.46e-03     2.24e-02     1.68e-04     8.43e-06
-       4     5.12e-08     4.17e-03     6.28e-03     7.88e-03     3.03e-02     3.37e-04     2.48e-04
-       5     5.47e-08     5.56e-03     1.04e-02     1.30e-02     3.82e-02     5.82e-04     1.69e-03
-       6     6.14e-08     6.38e-03     1.08e-02     1.35e-02     4.60e-02     9.12e-04     5.65e-03
-       7     5.76e-08     1.11e-02     1.29e-02     3.59e-02     5.40e-02     1.24e-03     1.23e-02
-       8     7.82e-08     1.13e-02     1.38e-02     3.98e-02     6.19e-02     1.63e-03     2.20e-02
+       3     5.84e-08     2.18e-03     3.57e-03     4.46e-03     2.24e-02     1.68e-04     8.43e-06
+       4     5.26e-08     4.17e-03     6.28e-03     7.88e-03     3.03e-02     3.37e-04     2.48e-04
+       5     5.23e-08     5.56e-03     1.04e-02     1.30e-02     3.82e-02     5.82e-04     1.69e-03
+       6     5.56e-08     6.38e-03     1.08e-02     1.35e-02     4.60e-02     9.12e-04     5.65e-03
+       7     5.81e-08     1.11e-02     1.29e-02     3.59e-02     5.40e-02     1.24e-03     1.23e-02
+       8     8.02e-08     1.13e-02     1.38e-02     3.98e-02     6.19e-02     1.63e-03     2.20e-02
        9     5.88e-07     1.19e-02     1.58e-02     5.85e-02     6.97e-02     2.28e-03     3.78e-02
       10     7.04e-06     1.33e-02     1.72e-02     6.37e-02     7.74e-02     3.84e-03     5.71e-02
       11     3.78e-05     9.39e-03     1.62e-02     8.06e-02     8.52e-02     6.37e-03     7.88e-02
@@ -217,18 +189,16 @@ Erreur de projection, pire source de test, N = 60
 
 Erreur de projection, pire source de test, N = 80
  f0 (Hz)       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
-       1     6.25e-08     1.51e-03     1.54e-03     1.84e-03     1.19e-02     9.47e-05     1.71e-06
-       2     5.02e-08     1.16e-03     1.47e-03     2.40e-03     1.43e-02     6.57e-05     5.39e-07
-       3     4.85e-08     2.26e-03     3.60e-03     4.50e-03     2.24e-02     1.57e-04     6.96e-07
-       4     4.60e-08     4.31e-03     8.63e-03     1.09e-02     3.01e-02     3.24e-04     2.17e-05
-       5     4.86e-08     5.60e-03     1.03e-02     1.29e-02     3.81e-02     5.56e-04     2.68e-04
-       6     5.32e-08     6.38e-03     1.07e-02     1.93e-02     4.60e-02     8.39e-04     1.29e-03
-       7     4.99e-08     1.18e-02     1.36e-02     3.52e-02     5.40e-02     1.14e-03     4.43e-03
-       8     4.69e-08     1.20e-02     1.44e-02     2.71e-02     6.18e-02     1.52e-03     9.79e-03
-       9     4.63e-08     1.32e-02     1.64e-02     5.69e-02     6.94e-02     1.86e-03     1.85e-02
-      10     5.15e-08     1.47e-02     1.81e-02     4.69e-02     7.70e-02     2.30e-03     2.94e-02
+       3     4.90e-08     2.26e-03     3.60e-03     4.50e-03     2.24e-02     1.57e-04     6.97e-07
+       4     4.99e-08     4.31e-03     8.63e-03     1.09e-02     3.01e-02     3.24e-04     2.17e-05
+       5     4.85e-08     5.60e-03     1.03e-02     1.29e-02     3.81e-02     5.56e-04     2.68e-04
+       6     4.94e-08     6.38e-03     1.07e-02     1.93e-02     4.60e-02     8.39e-04     1.29e-03
+       7     5.27e-08     1.18e-02     1.36e-02     3.52e-02     5.40e-02     1.14e-03     4.43e-03
+       8     5.24e-08     1.20e-02     1.44e-02     2.71e-02     6.18e-02     1.52e-03     9.79e-03
+       9     4.43e-08     1.32e-02     1.64e-02     5.69e-02     6.94e-02     1.86e-03     1.85e-02
+      10     4.70e-08     1.47e-02     1.81e-02     4.69e-02     7.70e-02     2.30e-03     2.94e-02
       11     4.81e-08     1.36e-02     1.78e-02     8.21e-02     8.45e-02     2.89e-03     4.29e-02
-      12     2.66e-07     1.39e-02     1.86e-02     9.07e-02     9.19e-02     3.79e-03     5.90e-02
+      12     2.65e-07     1.39e-02     1.86e-02     9.07e-02     9.19e-02     3.79e-03     5.90e-02
       13     2.09e-06     1.44e-02     1.98e-02     9.76e-02     9.91e-02     4.96e-03     7.61e-02
       14     7.99e-06     1.64e-02     2.19e-02     1.06e-01     1.07e-01     6.82e-03     9.32e-02
       15     2.87e-05     1.97e-02     2.52e-02     1.12e-01     1.13e-01     9.55e-03     1.09e-01

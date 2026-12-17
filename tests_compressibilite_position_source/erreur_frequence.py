@@ -28,7 +28,9 @@ import compressibilite_wave_equation as cw
 import grassmann_wave_equation as gw
 
 TAILLES = (45, 60, 80)                                     # N fixes, une figure chacun
-FREQUENCES = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0)           # frequences centrales f0 (Hz)
+# Frequences centrales f0 (Hz). Pas en dessous de 3 Hz : le pic du Ricker est en 1.2 / f0, l'ondelette ne serait pas
+# emise en entier pendant la duree simulee (1 s)
+FREQUENCES = (3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0)
 N_TRAIN = 20                                               # sources d'entrainement, communes a toutes les frequences
 SORTIE = "erreur_frequence_results"
 
