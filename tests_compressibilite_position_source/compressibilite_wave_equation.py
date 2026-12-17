@@ -95,7 +95,8 @@ ORDRE_MORTL = 1                # MOR-TL : ordre L >= 1 du developpement de Taylo
 TAILLE_BUFFER = 100            # Gram-Schmidt du depot : snapshots orthogonalises ensemble
 # --- sorties
 TOLERANCES = (1e-1, 1e-2, 1e-3, 1e-4)  # tableau "plus petit N"
-TOL_DEMO = 1e-2                # figures a base fixee et GIF : plus petite base dont le pire cas est <= TOL_DEMO
+N_DEMO = 500                   # erreur_position_source.png, erreur_temps.png et GIF : meme N pour toutes les methodes
+ESSAIS_N = 15                  # ... QR-MOR et MOR-TL : nombre maximal de seuils essayes pour obtenir ce N
 TEMPS = True                   # chronometrer le SEM complet et les modeles reduits
 TOL_TEMPS = 1e-3               # ... avec la plus petite base dont le pire cas est <= TOL_TEMPS
 PRECISION_N = 5                # ... trouvee par dichotomie, a PRECISION_N modes pres
@@ -138,6 +139,7 @@ def parse_args(argv=None, sortie=SORTIE):
     p.add_argument("--eps-qr", type=float, nargs="+", default=EPS_QR)
     p.add_argument("--eps-mortl", type=float, nargs="+", default=EPS_MORTL)
     p.add_argument("--ordre-mortl", type=int, default=ORDRE_MORTL)
+    p.add_argument("--n-demo", type=int, default=N_DEMO)
     p.add_argument("--temps", action=argparse.BooleanOptionalAction, default=TEMPS)
     p.add_argument("--gif", action=argparse.BooleanOptionalAction, default=GIF)
     p.add_argument("--taille-lot", type=int, default=TAILLE_LOT)
@@ -462,6 +464,45 @@ def build_single(p, method, iR, candidates, size):
     return build_family(p, SimpleNamespace(n_svd=[size], eps_qr=[size], eps_mortl=[size]), method, iR, candidates)[0][1]
 
 
+def basis_of_size(p, method, iR, candidates, N):
+    """Construit une base de N vecteurs. Retourne (eps, Phi), eps = None pour svd et rsvd.
+
+    qr, mortl : N depend du seuil eps. On encadre eps entre un seuil qui donne trop peu de vecteurs et un qui en donne
+    trop, en coupant l'intervalle par interpolation ou, une fois sur deux, au milieu (en log). La taille varie par
+    sauts : si aucun seuil essaye ne donne exactement N, on garde la base de taille la plus proche."""
+    if method in ("svd", "rsvd"):
+        return None, build_single(p, method, iR, candidates, N)
+    ends = {}                                              # {trop de vecteurs (bool) : (log eps, taille)}
+    best = None
+    for trial, eps in enumerate((1.0, EPS_MIN_DEPOT, *[None] * ESSAIS_N)):
+        if eps is None:
+            if len(ends) < 2:                              # N hors d'atteinte
+                break
+            (x0, n0), (x1, n1) = ends[False], ends[True]
+            if x0 - x1 < 1e-3:                             # la taille saute par-dessus N
+                break
+            share = (N - n0) / (n1 - n0) if trial % 2 == 0 else 0.5
+            eps = float(np.exp(x0 + (x1 - x0) * share))
+        Phi = build_single(p, method, iR, candidates, eps)
+        size = Phi.shape[1]
+        if best is None or abs(size - N) < abs(best[1].shape[1] - N):
+            best = eps, Phi
+        if size == N:
+            break
+        ends[size > N] = np.log(eps), size
+    return best
+
+
+def same_size_bases(p, a, candidates):
+    """Une base de a.n_demo vecteurs par configuration et par methode : liste de dict(config, methode, eps, N, Phi)."""
+    bases = []
+    for config, (_, iR) in p.configs.items():
+        for method in a.methode:
+            eps, Phi = basis_of_size(p, method, iR, candidates, min(a.n_demo, *candidates[0][iR].shape))
+            bases.append(dict(config=config, methode=method, eps=eps, N=Phi.shape[1], Phi=Phi))
+    return bases
+
+
 # ============================================================ erreurs sur les sources de test
 def evaluate(p, bases, batch, sources=None):
     """Teste toutes les bases sur les sources de test : compare chaque modele reduit au SEM complet. sources : numeros
@@ -622,6 +663,16 @@ def print_errors(bases, configs, methods):
                                                        for b, tol in zip(picks, TOLERANCES)))
 
 
+def print_same_size(bases, N):
+    """Affiche l'erreur des bases de meme taille, celles de erreur_position_source.png et erreur_temps.png."""
+    print(f"\n=== Meme taille de base, N = {N} : erreur relative sur les sources de test ===")
+    print(f"{'configuration':>18s} {'methode':>8s} {'eps':>8s} {'N':>5s} {'pire cas':>10s} {'moyenne':>10s}")
+    for b in bases:
+        eps = "" if b["eps"] is None else f"{b['eps']:.1e}"
+        print(f"{b['config']:>18s} {NOMS[b['methode']]:>8s} {eps:>8s} {b['N']:5d} {b['erreur'].max():10.2e} "
+              f"{b['erreur'].mean():10.2e}")
+
+
 def results_rows(p, bases):
     """Lignes de resultats.csv : une par base."""
     return [dict(configuration=b["config"], methode=NOMS[b["methode"]], N=b["N"], eps=b["eps"],
@@ -751,15 +802,13 @@ def plot_energy(path, bases, sigma, methods):
 
 def plot_error_vs_position(path, p, bases, methods):
     """erreur_position_source.png : meme erreur que compressibilite.png, mais pour chaque source de test selon x_s, un
-    panneau par configuration. Chaque methode utilise sa plus petite base dont le pire cas est <= TOL_DEMO
-    (pointilles)."""
+    panneau par configuration. Toutes les bases ont la meme taille (same_size_bases)."""
     fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
     for ax, config in zip(axes, p.configs):
         for x in p.x_sources[p.train]:
             ax.axvline(x, color="0.85", lw=0.8, zorder=0)
-        ax.axhline(TOL_DEMO, color="k", ls=":", lw=1)
         for method in methods:
-            b = pick_basis(family_of(bases, config, method), TOL_DEMO)
+            b, = family_of(bases, config, method)
             ax.semilogy(p.x_sources[p.test], b["erreur"], **{**STYLES[method], "marker": None}, label=label(b))
         ax.set(xlabel="x_s (m) ; traits gris : sources d'entrainement", title=config)
     axes[0].set_ylabel(ERREUR_REDUIT)
@@ -767,8 +816,9 @@ def plot_error_vs_position(path, p, bases, methods):
 
 
 def plot_error_vs_time(path, demos):
-    """erreur_temps.png, pire source de chaque methode : erreur cumulee de 0 a t, une fois l'onde partie. En
-    t = T_FINAL, c'est l'erreur des autres figures (ici sur tous les pas de temps au lieu des seuls snapshots)."""
+    """erreur_temps.png, pire source de chaque methode, bases de meme taille : erreur cumulee de 0 a t, une fois l'onde
+    partie. En t = T_FINAL, c'est l'erreur des autres figures (ici sur tous les pas de temps au lieu des seuls
+    snapshots)."""
     fig, ax = plt.subplots(figsize=(8.5, 5.5))
     for method, d in demos.items():
         err2, ref2 = np.cumsum(d.err2), np.cumsum(d.ref2)
@@ -834,12 +884,17 @@ def run(a):
     write_csv(a.output / "resultats.csv", results_rows(p, bases))
     plot_errors(a.output / "compressibilite.png", p, bases, a.methode)
     plot_energy(a.output / "energie_cumulee.png", bases, sigma, a.methode)
-    plot_error_vs_position(a.output / "erreur_position_source.png", p, bases, a.methode)
 
+    # Comparaison des methodes a taille de base egale
+    print(f"\nBases de taille N = {a.n_demo}")
+    demo_bases = same_size_bases(p, a, candidates)
+    evaluate(p, demo_bases, a.taille_lot)
+    print_same_size(demo_bases, a.n_demo)
+    plot_error_vs_position(a.output / "erreur_position_source.png", p, demo_bases, a.methode)
     # Pire source de chaque methode, rejouee pour l'erreur en fonction du temps et les GIF
     frame_steps = np.unique(np.round(np.linspace(1, p.nsteps, GIF_FRAMES)).astype(int))
-    demos = {method: simulate_worst_source(p, pick_basis(family_of(bases, "region_SEM+reduit", method), TOL_DEMO),
-                                           frame_steps) for method in a.methode}
+    demos = {method: simulate_worst_source(p, family_of(demo_bases, "region_SEM+reduit", method)[0], frame_steps)
+             for method in a.methode}
     plot_error_vs_time(a.output / "erreur_temps.png", demos)
     if a.temps:
         rows = timing_rows(p, a, bases, candidates, t_simulations)

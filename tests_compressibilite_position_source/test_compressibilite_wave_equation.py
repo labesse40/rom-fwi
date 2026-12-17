@@ -1,4 +1,5 @@
-"""Tests de compressibilite_wave_equation.py sur un petit probleme (maillage 12 x 20, degre 3, 12 sources).
+"""Tests de compressibilite_wave_equation.py et erreur_mortl_distance.py sur un petit probleme (maillage 12 x 20,
+degre 3, 12 sources).
 pytest test_compressibilite_wave_equation.py
 """
 import csv
@@ -9,11 +10,13 @@ import pytest
 import scipy.linalg as sla
 
 import compressibilite_wave_equation as cw
+import erreur_mortl_distance as em
 from sem2d_depot import ricker
 
 OPTIONS = ("--modele gradient_vertical --f0 4 --lengths 600 1000 --elements 12 20 --degree 3 --t-final 0.6 "
            "--n-snapshots 20 --n-sources 12 --n-train 4 --source-y 60 --source-width 15 --geometrie bande "
-           "--y-separation 400 --n-svd 1 4 8 --eps-qr 1e-1 1e-3 --eps-mortl 1e-1 1e-3 --taille-lot 4").split()
+           "--y-separation 400 --n-demo 8 --n-svd 1 4 8 --eps-qr 1e-1 1e-3 --eps-mortl 1e-1 1e-3 "
+           "--taille-lot 4").split()
 SAND = ["--modele", "layers6_sand_block", "--geometrie", "bloc"]
 
 
@@ -310,6 +313,22 @@ def test_smallest_basis(method, monkeypatch):
     assert cw.smallest_basis(p, family, iR, candidates, 1e-12, 4) is cw.pick_basis(family, 1e-12)
 
 
+def test_same_size_bases():
+    """Toutes les methodes ont une base de la taille demandee ; hors d'atteinte : la plus proche."""
+    a = cw.parse_args([*OPTIONS, "--n-demo", "15"])
+    p = cw.build_problem(a)
+    candidates = cw.training_snapshots(p, a)[0]
+    bases = cw.same_size_bases(p, a, candidates)
+    assert [(b["config"], b["methode"]) for b in bases] == [(c, m) for c in p.configs for m in cw.METHODES]
+    for b in bases:
+        assert b["N"] == b["Phi"].shape[1] == 15 and _gram_err(b["Phi"], p.w[p.configs[b["config"]][1]]) < 1e-9
+        if b["eps"] is not None:                               # le seuil annonce redonne bien la base
+            again = cw.build_single(p, b["methode"], p.configs[b["config"]][1], candidates, b["eps"])
+            assert np.array_equal(again, b["Phi"])
+    eps, Phi = cw.basis_of_size(p, "qr", p.idx_R, candidates, 10 ** 6)
+    assert eps == cw.EPS_MIN_DEPOT and Phi.shape[1] > 15
+
+
 def test_worst_source_simulation():
     p, bases, _ = _study()
     b = cw.family_of(bases, "region_SEM+reduit", "svd")[1]
@@ -337,3 +356,28 @@ def test_full_run(tmp_path, monkeypatch):
         rows = list(csv.DictReader(f))
     assert len(rows) == 8 and all(float(r["sem_complet_ms"]) > 0 for r in rows)
     assert "=== Temps, plus petit N" in (tmp_path / "execution.log").read_text()
+
+
+# ------------------------------------------------------------------ erreur_mortl_distance.py
+def test_single_source_mortl(tmp_path, monkeypatch):
+    """Une seule source d'entrainement : erreur en O(d^(L + 1)) a l'ordre L (QR-MOR : L = 0), presque nulle en 0."""
+    monkeypatch.setattr(em, "DISTANCE_MIN", 2.0)
+    monkeypatch.setattr(em, "N_TEST", 6)
+    a = em.parse_args([*OPTIONS, "--n-snapshots", "60", "--x0", "450", "--eps", "1e-6", "--ordres", "2", "0", "1",
+                       "--distance-max", "1000", "--output", str(tmp_path)])
+    cw.run_logged(em.run, a)
+    assert (tmp_path / "erreur_mortl_distance.png").stat().st_size > 0
+    with open(tmp_path / "resultats.csv") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 2 * 3 * 7
+    for order, method in enumerate(("QR-MOR", "MOR-TL ordre 1", "MOR-TL ordre 2")):
+        mine = [r for r in rows if r["methode"] == method and r["configuration"] == "POD_seul"]
+        d, e = (np.array([float(r[key]) for r in mine]) for key in ("distance_m", "erreur"))
+        assert d[0] == 0 and np.isclose(d[-1], 390) and np.all(np.diff(e[:5]) > 0)             # x_s de 60 a 540 m
+        slope = np.log(e[3] / e[2]) / np.log(d[3] / d[2])              # points au-dessus du plancher e[0]
+        assert abs(slope - order - 1) < 0.2 and e[0] < 1e-4
+    a.distance_max = 30.0
+    assert np.isclose(em.single_source_problem(a)[1][-1], 30)
+    for bad in (["--eps", "1e-7"], ["--ordres", "-1"], ["--x0", "10"]):
+        with pytest.raises(SystemExit):
+            em.single_source_problem(em.parse_args([*OPTIONS, *bad]))
