@@ -9,15 +9,20 @@ Bases comparees, a taille N egale :
     paire         POD des snapshots des deux sources voisines reunis ;
     globale       POD des snapshots de toutes les sources d'entrainement.
 
-1. Projection : les bases representent-elles bien les champs des sources de test ? Sur tous les snapshots d'une source,
-       err = sqrt( sum_k ||u(t_k) - P u(t_k)||_w^2 / sum_k ||u(t_k)||_w^2 ),   P projecteur w-orthogonal sur la base.
+1. Erreur de projection : les bases representent-elles bien les champs des sources de test ? Sur tous les snapshots
+   d'une source,
+       err_proj = sqrt( sum_k ||u(t_k) - P u(t_k)||_w^2 / sum_k ||u(t_k)||_w^2 ),   P = Phi Phi^T diag(w),
+   u : SEM complet ; P u : sa meilleure approximation dans la base Phi (il faut donc connaitre u, aucun modele reduit
+   n'est resolu). Calculee hors de la region SEM (PARTIE). ||v||_w^2 = sum_i w_i v_i^2, avec w = W, poids de quadrature
+   GLL (norme L2 : sum_i W_i v_i^2 ~ integrale de v^2), ou w = M = W / c^2 (--produit-scalaire).
 2. Modele reduit complet, avec grassmann_k, paire et globale, dans les deux configurations de
-   compressibilite_wave_equation.py ("region_SEM+reduit" et "POD_seul") : erreur sur le domaine entier (meme formule, le
-   champ reduit a la place de P u) et temps de calcul pour une nouvelle source. Ce temps en ligne comprend :
+   compressibilite_wave_equation.py ("region_SEM+reduit" et "POD_seul") : erreur err_reduit, definie en tete de cet
+   autre script (meme formule, la solution du modele reduit a la place de P u, sur le domaine entier ; a ne pas comparer
+   directement a err_proj), et temps de calcul pour une nouvelle source. Ce temps en ligne comprend :
        grassmann_k       interpolation, operateurs reduits, projection de la source, pas de temps ;
        paire, globale    projection de la source, pas de temps (les operateurs reduits sont calcules a l'avance).
    Il ne comprend pas la reconstruction du champ sur tous les ddl. Hors ligne : simulations d'entrainement, POD et tous
-   les precalculs ; rentable quand le gain par source les a rembourses.
+   les precalculs.
 
 3. Avec --frequences, a la place de 1 et 2 : erreur de projection selon la frequence f0 de l'ondelette. La region SEM,
    les sources et la duree sont les memes a toutes les frequences. Au-dessus de --f0 (frequence de reference), le
@@ -58,7 +63,7 @@ from utilities2D.solvers.rom import reduced_row_operators
 PARTIE = "reste"           # projection ; "reste" : bases et erreurs hors de la region SEM ; "tout" : domaine entier
 N_BASES = (5, 10, 20, 30, 40, 45, 60, 80, 150, 300, 500, 800, 1000)   # une base locale a au plus N_SNAPSHOTS modes
 N_FIGURE = 45              # taille N (prise dans N_BASES) de erreur_position.png et des angles selon l'ecart
-NOEUDS = (2, 4)            # nombres k de sources voisines interpolees
+NOEUDS = (2, 4, 6)         # nombres k de sources voisines interpolees
 MARGE = 0.0                # angles principaux acceptes jusqu'a pi/2 - MARGE (rad) ; 0 : l'interpolation a 2 voisins est
                            # toujours possible, donc le repli aussi ; > 0 : le calcul peut s'arreter sur une erreur
 ECARTS_MAX = 6             # angles entre les sources d'entrainement i et i + k, k = 1..ECARTS_MAX
@@ -67,16 +72,16 @@ FREQUENCES = (5.0, 10.0, 15.0, 20.0, 25.0, 30.0)       # frequences centrales f0
 N_FREQUENCE = (5, 10, 20, 30, 45, 60, 80, 100, 120, 150, 200, 300, 500, 800)   # tailles N essayees, dont N_FIGURE
 TOL_FREQUENCE = 5e-2       # erreur a atteindre pour le panneau "plus petit N"
 # Modele reduit : tailles N essayees pour chaque methode
-BASES_ROM = {"grassmann_2": (45, 60, 80), "grassmann_4": (45, 60, 80), "paire": (45, 60, 80, 150),
-             "globale": (80, 150, 300, 500)}
+BASES_ROM = {"grassmann_2": (45, 60, 80), "grassmann_4": (45, 60, 80), "grassmann_6": (45, 60, 80),
+             "paire": (45, 60, 80, 150), "globale": (80, 150, 300, 500)}
 SOURCES_TEMPS = 5          # sources de test chronometrees (mediane), sur un seul thread
 REPETITIONS_TEMPS = 3      # ... meilleur temps sur plusieurs essais
 SORTIE = "grassmann_wave_equation_results"
 # Axe y de erreur_N.png et erreur_position.png
 ERREUR_PROJECTION = ("erreur espace-temps relative de projection, "
                      + {"reste": "hors region SEM", "tout": "domaine entier"}[PARTIE])
-COULEURS = {"propre": "k", "grassmann_2": "tab:red", "grassmann_4": "tab:orange", "voisin": "tab:gray",
-            "paire": "tab:brown", "globale": "tab:blue"}
+COULEURS = {"propre": "k", "grassmann_2": "tab:red", "grassmann_4": "tab:orange", "grassmann_6": "tab:purple",
+            "voisin": "tab:gray", "paire": "tab:brown", "globale": "tab:blue"}
 
 
 # ============================================================ bases et erreur de projection
@@ -317,9 +322,7 @@ def study_rom(p, batch):
                 rows.append(dict(configuration=config, methode=method, N=n, erreur_pire_cas=err.max(),
                                  erreur_moyenne=err.mean(), n_replis=len(getattr(online, "fallbacks", ())),
                                  t_preparation_s=t_base, t_pas_de_temps_s=t_steps, t_total_s=t,
-                                 acceleration=t_sem / t, hors_ligne_s=offline,
-                                 rentable_a_partir_de_sources=int(np.ceil(offline / (t_sem - t))) if t < t_sem
-                                 else "jamais"))
+                                 acceleration=t_sem / t, hors_ligne_s=offline))
                 print(f"  {config}, {method}, N = {n} : fait")
     return rows, t_sem
 
@@ -331,12 +334,11 @@ def print_rom(rows, t_sem, n_test):
         print(f"\n=== Modele reduit, {config} : {n_test} sources de test ; SEM complet {1e3 * t_sem:.1f} ms par source "
               "===")
         print(f"{'methode':>12s} {'N':>4s} {'pire cas':>10s} {'moyenne':>9s} {'prepar.':>9s} {'pas':>9s} {'total':>9s} "
-              f"{'gain':>7s} {'hors ligne':>11s}  rentable a partir de")
+              f"{'gain':>7s} {'hors ligne':>11s}")
         for r in mine:
             print(f"{r['methode']:>12s} {r['N']:4d} {r['erreur_pire_cas']:10.2e} {r['erreur_moyenne']:9.2e} "
                   f"{1e3 * r['t_preparation_s']:6.1f} ms {1e3 * r['t_pas_de_temps_s']:6.1f} ms "
-                  f"{1e3 * r['t_total_s']:6.1f} ms {r['acceleration']:5.1f} x {r['hors_ligne_s']:9.1f} s  "
-                  f"{r['rentable_a_partir_de_sources']}" + (" sources" if r["t_total_s"] < t_sem else ""))
+                  f"{1e3 * r['t_total_s']:6.1f} ms {r['acceleration']:5.1f} x {r['hors_ligne_s']:9.1f} s")
         if any(r["n_replis"] for r in mine):
             print("Repli sur 2 voisins : " + ", ".join(
                 f"{r['methode']} N = {r['N']} : {r['n_replis']}" for r in mine if r["n_replis"]) + f" sur {n_test}")

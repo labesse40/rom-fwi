@@ -1,0 +1,78 @@
+Maillage : 81 x 121 noeuds, degre 4, 4.3 noeuds par longueur d'onde minimale (f_max = 2.5 f0)
+Temps : 1064 pas de 9.398e-04 s, 100 snapshots par source
+Region SEM (bloc) : [150, 450] x [0, 240] m, 1312 ddl ; reste : 8408 ddl ; lambda_0 = 80 m
+Sources : 20 d'entrainement et 180 de test, x de 230 a 370 m
+(remplacees ici par 100 sources de test fixes et des sources d'entrainement de distance variable)
+
+h = 28 m (0.350 lambda_0), 6 sources d'entrainement
+  100/100 sources de test
+  grassmann_4, N = 60 : repli sur 2 voisins pour 2 sources
+  grassmann_6, N = 45 : repli sur 2 voisins pour 16 sources
+  grassmann_6, N = 60 : repli sur 2 voisins pour 16 sources
+  grassmann_6, N = 80 : repli sur 2 voisins pour 16 sources
+
+h = 20 m (0.250 lambda_0), 8 sources d'entrainement
+  100/100 sources de test
+  grassmann_6, N = 45 : repli sur 2 voisins pour 12 sources
+  grassmann_6, N = 60 : repli sur 2 voisins pour 12 sources
+  grassmann_6, N = 80 : repli sur 2 voisins pour 12 sources
+
+h = 14 m (0.175 lambda_0), 11 sources d'entrainement
+  100/100 sources de test
+  grassmann_6, N = 45 : repli sur 2 voisins pour 6 sources
+  grassmann_6, N = 60 : repli sur 2 voisins pour 8 sources
+  grassmann_6, N = 80 : repli sur 2 voisins pour 8 sources
+
+h = 10 m (0.125 lambda_0), 15 sources d'entrainement
+  100/100 sources de test
+  grassmann_6, N = 45 : repli sur 2 voisins pour 4 sources
+  grassmann_6, N = 60 : repli sur 2 voisins pour 4 sources
+  grassmann_6, N = 80 : repli sur 2 voisins pour 6 sources
+
+h = 7 m (0.087 lambda_0), 21 sources d'entrainement
+  100/100 sources de test
+  grassmann_6, N = 80 : repli sur 2 voisins pour 3 sources
+
+h = 5 m (0.062 lambda_0), 29 sources d'entrainement
+  100/100 sources de test
+
+h = 3.5 m (0.044 lambda_0), 41 sources d'entrainement
+  100/100 sources de test
+
+h = 2.5 m (0.031 lambda_0), 57 sources d'entrainement
+  100/100 sources de test
+
+Erreur de projection, pire source de test, N = 45
+   h (m)  sources       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
+      28        6     1.87e-02     3.23e-01     3.69e-01     5.41e-01     3.49e-01     1.30e-01     2.26e-01
+      20        8     1.87e-02     1.89e-01     2.88e-01     3.97e-01     2.69e-01     8.71e-02     2.36e-01
+      14       11     1.87e-02     5.76e-02     1.59e-01     3.41e-01     2.08e-01     7.50e-02     2.43e-01
+      10       15     1.87e-02     2.96e-02     7.06e-02     2.23e-01     1.63e-01     6.36e-02     2.49e-01
+       7       21     1.87e-02     2.16e-02     3.14e-02     1.13e-01     1.18e-01     5.11e-02     2.54e-01
+       5       29     1.87e-02     1.94e-02     1.89e-02     5.43e-02     7.24e-02     4.59e-02     2.57e-01
+     3.5       41     1.87e-02     1.88e-02     1.87e-02     1.90e-02     4.73e-02     3.99e-02     2.60e-01
+     2.5       57     1.87e-02     1.87e-02     1.87e-02     1.87e-02     3.90e-02     3.28e-02     2.62e-01
+
+Erreur de projection, pire source de test, N = 60
+   h (m)  sources       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
+      28        6     1.94e-03     3.35e-01     3.69e-01     5.39e-01     3.45e-01     1.06e-01     1.51e-01
+      20        8     1.94e-03     1.76e-01     2.90e-01     3.97e-01     2.66e-01     5.58e-02     1.59e-01
+      14       11     1.94e-03     5.91e-02     1.64e-01     3.15e-01     2.08e-01     3.71e-02     1.66e-01
+      10       15     1.94e-03     2.55e-02     7.23e-02     2.46e-01     1.63e-01     3.01e-02     1.71e-01
+       7       21     1.94e-03     1.20e-02     2.24e-02     1.14e-01     1.17e-01     2.30e-02     1.75e-01
+       5       29     1.94e-03     6.03e-03     7.00e-03     3.86e-02     7.08e-02     2.07e-02     1.78e-01
+     3.5       41     1.94e-03     3.21e-03     2.00e-03     4.42e-03     4.60e-02     1.73e-02     1.80e-01
+     2.5       57     1.94e-03     2.32e-03     1.95e-03     1.96e-03     3.73e-02     1.34e-02     1.81e-01
+
+Erreur de projection, pire source de test, N = 80
+   h (m)  sources       propre  grassmann_2  grassmann_4  grassmann_6       voisin        paire      globale
+      28        6     2.87e-05     3.31e-01     3.63e-01     5.26e-01     3.41e-01     8.69e-02     9.14e-02
+      20        8     2.87e-05     1.69e-01     2.86e-01     3.96e-01     2.63e-01     4.48e-02     9.73e-02
+      14       11     2.87e-05     6.21e-02     1.62e-01     3.19e-01     2.08e-01     2.11e-02     1.02e-01
+      10       15     2.87e-05     2.64e-02     7.31e-02     1.48e-01     1.63e-01     1.20e-02     1.06e-01
+       7       21     2.87e-05     1.21e-02     2.17e-02     7.25e-02     1.17e-01     9.25e-03     1.10e-01
+       5       29     2.87e-05     6.00e-03     7.97e-03     3.59e-02     7.07e-02     8.11e-03     1.12e-01
+     3.5       41     2.87e-05     3.07e-03     1.87e-03     5.80e-03     4.57e-02     6.56e-03     1.14e-01
+     2.5       57     2.87e-05     1.58e-03     5.60e-04     6.50e-04     3.69e-02     4.83e-03     1.15e-01
+
+Figures et donnees : /home/quentin/Documents/rom-fwi/tests_compressibilite_position_source/erreur_distance_sources_results

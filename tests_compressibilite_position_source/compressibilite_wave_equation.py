@@ -13,10 +13,14 @@ Le parametre est la position x_s de la source (gaussienne, a la profondeur SOURC
        produit scalaire des erreurs (meme sous-espace).
     3. Deux modeles reduits : "region_SEM+reduit" (SEM dans la region des sources, u = Phi a dans le reste, couplage
        par les noeuds de l'interface) et "POD_seul" (u = Phi a partout).
-    4. Erreur sur les autres sources (test), relative et cumulee sur les snapshots :
-           sqrt( sum_k ||u_reduit(t_k) - u_SEM(t_k)||_w^2 / sum_k ||u_SEM(t_k)||_w^2 ),
-       w = W (norme L2) ou M = W / c^2.
-       "projection" : la meme erreur pour la projection de u_SEM sur la base (le mieux possible avec cette base).
+    4. Erreur du modele reduit sur les autres sources (test), domaine entier, relative et cumulee sur les snapshots :
+           err_reduit = sqrt( sum_k ||u(t_k) - u_reduit(t_k)||_w^2 / sum_k ||u(t_k)||_w^2 ),
+       u : SEM complet ; u_reduit : solution du modele reduit (u_reduit = Phi a dans la partie reduite, ou a(t) vient de
+       l'equation reduite, sans connaitre u). C'est l'erreur de toutes les figures, sauf energie_cumulee.png.
+       ||v||_w^2 = sum_i w_i v_i^2, avec w = W, poids de quadrature GLL (norme L2 : sum_i W_i v_i^2 ~ integrale de v^2),
+       ou w = M = W / c^2 (--produit-scalaire).
+       Colonnes "projection" de resultats.csv : la meme formule avec Phi Phi^T diag(w) u a la place de u_reduit, sur les
+       ddl reduits seulement. C'est le mieux possible avec cette base ; en POD_seul, err_reduit >= projection.
 
 Les operateurs SEM, le Gram-Schmidt et le propagateur reduit viennent du depot (utilities2D). Le leapfrog du SEM complet
 est reecrit ici (Leapfrog) : memes formules que AcousticSolver2D.execute, mais en float64, par lots de sources et sans
@@ -171,10 +175,11 @@ def build_region(a, mesh, speed):
         # Rectangle : donne par --bloc, ou bloc de sable du modele + une marge
         sand = a.modele == "layers6_sand_block"
         left, right, side = sand_block_extent(Lx, Ly)
+        if sand:                                           # vitesse du sable, ou sont les sources
+            lam = speed[(x >= left) & (x <= right) & (y <= side)].mean() / a.f0
         if a.bloc is not None:
             x0, x1, y1 = a.bloc
         elif sand:
-            lam = speed[(x >= left) & (x <= right) & (y <= side)].mean() / a.f0
             margin = MARGE_BLOC_LAMBDA * lam
             x0, x1, y1 = left - margin, right + margin, side + margin
         else:
@@ -629,8 +634,7 @@ def results_rows(p, bases):
 def timing_rows(p, a, bases, candidates, t_simulations):
     """Lignes de temps.csv : cout de chaque methode avec sa plus petite base dont le pire cas est <= TOL_TEMPS.
     Hors ligne (une fois) : simulations d'entrainement + construction de cette seule base + precalculs (operateurs
-    reduits, projection de la source). En ligne (par source) : pas de temps du modele reduit. Rentable quand le gain par
-    source a rembourse le hors ligne. Un seul thread."""
+    reduits, projection de la source). En ligne (par source) : pas de temps du modele reduit. Un seul thread."""
     rows = []
     for config, (_, iR) in p.configs.items():
         for method in a.methode:
@@ -645,8 +649,7 @@ def timing_rows(p, a, bases, candidates, t_simulations):
                 configuration=config, methode=NOMS[method], N=b["N"], eps=b["eps"], erreur_pire_cas=error,
                 tolerance_atteinte="oui" if error <= TOL_TEMPS else "non", simulations_s=t_simulations[method],
                 construction_base_s=t_base, precalculs_s=assembly, hors_ligne_s=offline, en_ligne_ms=1e3 * reduced,
-                sem_complet_ms=1e3 * full, acceleration=full / reduced,
-                rentable_apres_sources=int(np.ceil(offline / (full - reduced))) if reduced < full else "jamais"))
+                sem_complet_ms=1e3 * full, acceleration=full / reduced))
             print(f"  {config}, {NOMS[method]} : N = {b['N']}")
     return rows
 
@@ -656,12 +659,12 @@ def print_timing(rows):
     print(f"\n=== Temps, plus petit N dont le pire cas est <= {TOL_TEMPS:g} (* : non atteint) ; SEM complet "
           f"{np.median([r['sem_complet_ms'] for r in rows]):.1f} ms par source ===")
     print(f"{'configuration':>18s} {'methode':>8s} {'N':>5s} {'erreur':>9s}  {'simulations':>11s} {'base':>8s} "
-          f"{'precalculs':>10s} {'hors ligne':>10s} {'en ligne':>9s} {'gain':>7s}  rentable apres")
+          f"{'precalculs':>10s} {'hors ligne':>10s} {'en ligne':>9s} {'gain':>7s}")
     for r in rows:
         print(f"{r['configuration']:>18s} {r['methode']:>8s} {r['N']:5d} {r['erreur_pire_cas']:9.2e}"
               f"{' ' if r['tolerance_atteinte'] == 'oui' else '*'} {r['simulations_s']:9.2f} s "
               f"{r['construction_base_s']:6.2f} s {r['precalculs_s']:8.2f} s {r['hors_ligne_s']:8.2f} s "
-              f"{r['en_ligne_ms']:6.1f} ms {r['acceleration']:5.2f} x  {r['rentable_apres_sources']}")
+              f"{r['en_ligne_ms']:6.1f} ms {r['acceleration']:5.2f} x")
 
 
 def write_csv(path, rows, fmt=".6e"):

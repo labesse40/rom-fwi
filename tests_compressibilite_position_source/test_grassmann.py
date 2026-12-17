@@ -1,5 +1,5 @@
-"""Tests de grassmann.py (donnees synthetiques) et grassmann_wave_equation.py (donnees synthetiques, puis petit probleme
-de test_compressibilite_wave_equation.py).
+"""Tests de grassmann.py (donnees synthetiques), puis de grassmann_wave_equation.py et erreur_distance_sources.py
+(donnees synthetiques et petit probleme de test_compressibilite_wave_equation.py).
 pytest test_grassmann.py
 """
 import csv
@@ -9,6 +9,7 @@ import pytest
 import scipy.linalg as sla
 
 import compressibilite_wave_equation as cw
+import erreur_distance_sources as ed
 import grassmann as gr
 import grassmann_wave_equation as gw
 from test_compressibilite_wave_equation import OPTIONS, _problem
@@ -324,6 +325,7 @@ def test_online_models_match_hybrid(config):
     i = gw.left_node(x_train, x)
     assert x_train[i] <= x <= x_train[i + 1]
     expected = {"grassmann_2": gr.GrassmannInterpolator(x_train, [P[:, :n] for P in local], w, 2, gw.MARGE)(x),
+                "grassmann_6": gr.GrassmannInterpolator(x_train, [P[:, :n] for P in local], w, 6, gw.MARGE, True)(x),
                 "paire": pairs[i][:, :n], "globale": glob[0][:, :n]}
     for method, Phi in expected.items():
         bases = {"paire": pairs, "globale": glob}.get(method, local)
@@ -372,6 +374,8 @@ def test_region_and_sources_do_not_depend_on_frequency(options):
         b = gw.at_frequency(a, ratio * a.f0, ref.region)
         p = cw.build_problem(b)
         assert np.allclose(p.region, ref.region) and np.allclose(p.x_sources, ref.x_sources)
+        if a.geometrie == "bloc":                              # lambda_0 = c_sable / f0, meme si la region est imposee
+            assert np.isclose(p.lam, ref.lam / ratio)
         # jamais moins de noeuds par longueur d'onde, ni de snapshots par periode
         assert b.f0 / b.elements[0] <= a.f0 / a.elements[0] and b.f0 / b.n_snapshots <= a.f0 / a.n_snapshots
 
@@ -399,10 +403,50 @@ def test_coordinates_by_size_match_truncated_interpolators():
     w, mu, sizes = _weights(rng), np.linspace(0.0, 1.0, 6), [2, 5, N]
     family = _smooth_family(rng, w)
     bases = [family(m) for m in mu]
-    for k in (2, 4):
+    for k in (2, 4, 6):
         interp = gr.CompactGrassmannInterpolator(mu, bases, w, n_nodes=k, margin=0.0, fallback=True)
         for x in (0.03, 0.47, 0.9):
             coordinates, block = interp.coordinates_by_size(x, sizes)
             for n, Y in zip(sizes, coordinates):
                 reference = gr.GrassmannInterpolator(mu, [P[:, :n] for P in bases], w, k, 0.0, fallback=True)
                 assert Y.shape[1] == n and _gap(block.Q @ Y, reference(x), w) < 1e-11
+
+
+# --------------------------------------------------- erreur_distance_sources.py
+def test_training_positions():
+    grids = ed.training_positions(230.0, 370.0, (7.0, 28.0, 14.1))
+    assert [g.size for g in grids] == [6, 11, 21]          # distances ajustees, de la plus grande a la plus petite
+    for g, h in zip(grids, (28.0, 14.0, 7.0)):
+        assert g[0] == 230.0 and g[-1] == 370.0 and np.allclose(np.diff(g), h)
+    with pytest.raises(ValueError):
+        ed.training_positions(230.0, 370.0, (70.0,))       # pas assez de sources pour grassmann_6
+
+
+def test_distance_study(tmp_path, monkeypatch):
+    """`propre` ne depend pas de h et borne les autres methodes ; les erreurs sont celles d'un calcul direct."""
+    monkeypatch.setattr(ed, "N_TEST", 12)
+    a = ed.parse_args([*OPTIONS, "--N", "8", "4", "--distances", "1", "--output", str(tmp_path)])
+    assert a.N == [4, 8]
+    p = cw.build_problem(a)
+    x_lo, x_hi = p.x_sources[[0, -1]]
+    a.distances = [(x_hi - x_lo) / m for m in (6, 12, 24)]
+    cw.run_logged(ed.run, a)
+    for n in a.N:
+        assert (tmp_path / f"erreur_distance_N{n}.png").stat().st_size > 0
+    with open(tmp_path / "resultats.csv") as f:
+        rows = {(int(r["n_train"]), r["methode"], int(r["N"])): float(r["erreur_pire_cas"]) for r in csv.DictReader(f)}
+    for n in a.N:
+        best = rows[7, "propre", n]
+        assert all(e >= best * (1 - 1e-5) for (_, _, size), e in rows.items() if size == n)
+        assert rows[13, "propre", n] == best == rows[25, "propre", n]
+        assert rows[25, "voisin", n] < rows[7, "voisin", n]
+    # Calcul direct pour h = (x_hi - x_lo) / 12 et la methode `voisin`
+    x_train, x_test, w = np.linspace(x_lo, x_hi, 13), ed.test_positions(x_lo, x_hi), p.w[p.idx_R]
+    S, U = (cw.simulate_snapshots(p, cw.source_matrix(p, x))[p.idx_R] for x in (x_train, x_test))
+    local = gw.pod_groups(S, w, 1)
+    direct = []
+    for j, x in enumerate(x_test):
+        Phi, u = local[np.argmin(np.abs(x_train - x))][:, :8], U[:, j]
+        rest = u - Phi @ (Phi.T @ (w[:, None] * u))
+        direct.append(np.sqrt(np.sum(w @ rest ** 2) / np.sum(w @ u ** 2)))
+    assert np.isclose(rows[13, "voisin", 8], max(direct), rtol=1e-5)
