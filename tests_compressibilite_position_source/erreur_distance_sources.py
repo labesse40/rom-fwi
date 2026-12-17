@@ -54,12 +54,11 @@ test_positions.__test__ = False                            # pas un test pytest
 
 def study_distance(p, a):
     """Erreurs pour chaque distance, methode et N de a.N : lignes de resultats.csv."""
-    idx = p.idx_R if gw.PARTIE == "reste" else np.arange(p.free.size)
-    w, (x_lo, x_hi) = p.w[idx], p.x_sources[[0, -1]]
+    w, (x_lo, x_hi) = p.w[p.idx_R], p.x_sources[[0, -1]]       # ddl hors de la region SEM
 
     def simulate(x):
-        """Champs (ddl, source, instant) des sources placees en x."""
-        return np.concatenate([cw.simulate_snapshots(p, cw.source_matrix(p, x[i:i + a.taille_lot]))[idx]
+        """Champs (ddl hors region SEM, source, instant) des sources placees en x."""
+        return np.concatenate([cw.simulate_snapshots(p, cw.source_matrix(p, x[i:i + a.taille_lot]))[p.idx_R]
                                for i in range(0, x.size, a.taille_lot)], axis=1)
 
     x_test = test_positions(x_lo, x_hi)

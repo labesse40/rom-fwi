@@ -13,7 +13,7 @@ Bases comparees, a taille N egale :
    d'une source,
        err_proj = sqrt( sum_k ||u(t_k) - P u(t_k)||_w^2 / sum_k ||u(t_k)||_w^2 ),   P = Phi Phi^T diag(w),
    u : SEM complet ; P u : sa meilleure approximation dans la base Phi (il faut donc connaitre u, aucun modele reduit
-   n'est resolu). Calculee hors de la region SEM (PARTIE). ||v||_w^2 = sum_i w_i v_i^2, avec w = W, poids de quadrature
+   n'est resolu). Calculee hors de la region SEM. ||v||_w^2 = sum_i w_i v_i^2, avec w = W, poids de quadrature
    GLL (norme L2 : sum_i W_i v_i^2 ~ integrale de v^2), ou w = M = W / c^2 (--produit-scalaire).
 2. Modele reduit complet, avec grassmann_k, paire et globale, dans les deux configurations de
    compressibilite_wave_equation.py ("region_SEM+reduit" et "POD_seul") : erreur err_reduit, definie en tete de cet
@@ -60,7 +60,6 @@ import compressibilite_wave_equation as cw
 from grassmann import CompactGrassmannInterpolator, principal_angles
 from utilities2D.solvers.rom import reduced_row_operators
 
-PARTIE = "reste"           # projection ; "reste" : bases et erreurs hors de la region SEM ; "tout" : domaine entier
 N_BASES = (5, 10, 20, 30, 40, 45, 60, 80, 150, 300, 500, 800, 1000)   # une base locale a au plus N_SNAPSHOTS modes
 N_FIGURE = 45              # taille N (prise dans N_BASES) de erreur_position.png et des angles selon l'ecart
 NOEUDS = (2, 4, 6)         # nombres k de sources voisines interpolees
@@ -78,8 +77,7 @@ SOURCES_TEMPS = 5          # sources de test chronometrees (mediane), sur un seu
 REPETITIONS_TEMPS = 3      # ... meilleur temps sur plusieurs essais
 SORTIE = "grassmann_wave_equation_results"
 # Axe y de erreur_N.png et erreur_position.png
-ERREUR_PROJECTION = ("erreur espace-temps relative de projection, "
-                     + {"reste": "hors region SEM", "tout": "domaine entier"}[PARTIE])
+ERREUR_PROJECTION = "erreur espace-temps relative de projection, hors region SEM"
 COULEURS = {"propre": "k", "grassmann_2": "tab:red", "grassmann_4": "tab:orange", "grassmann_6": "tab:purple",
             "voisin": "tab:gray", "paire": "tab:brown", "globale": "tab:blue"}
 
@@ -472,13 +470,11 @@ def plot_error_vs_frequency(path, rows):
 def projection_data(p, batch, n_bases):
     """Bases d'entrainement et erreurs de projection sur les sources de test : (bases, valeurs singulieres, poids w,
     erreurs)."""
-    # On ne garde que les ddl etudies (hors region SEM, ou tous)
-    idx = p.idx_R if PARTIE == "reste" else np.arange(p.free.size)
-    w = p.w[idx]
+    w = p.w[p.idx_R]                                           # ddl hors de la region SEM
 
     def snapshots(sources):
-        """Champs (ddl, source, instant) des sources demandees."""
-        return cw.simulate_snapshots(p, p.g[:, sources])[idx]
+        """Champs (ddl hors region SEM, source, instant) des sources demandees."""
+        return cw.simulate_snapshots(p, p.g[:, sources])[p.idx_R]
 
     bases, sigmas = build_bases(snapshots(p.train), w)
     return bases, sigmas, w, compute_errors(snapshots, w, p.x_sources, p.train, p.test, bases, batch, n_bases)

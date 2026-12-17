@@ -26,9 +26,7 @@ Contraintes du solveur du depot (une configuration non disponible leve une excep
         - ABC + Dirichlet en y = 0      -> "abc" + freesurface=True
   * vitesse CONSTANTE PAR ELEMENT (un scalaire par maille, comme le modele FWI du depot) :
         - fonction c(x, y)              -> valeur au centre de l'element
-        - tableau nodal (ndof,)         -> moyenne des noeuds INTERIEURS de l'element (tous les noeuds si degre 1)
-        - tableau (n_el, (r+1)^2)       -> moyenne sur l'element
-        - tableau (n_el,)               -> tel quel
+        - scalaire                      -> vitesse uniforme
     Un modele lisse est donc approche par une constante par maille (erreur de modele en O(h^2)) ; un modele
     constant par morceaux aligne sur les aretes d'elements est represente exactement ;
   * champs d'onde stockes en float32 : precision relative ~1e-7 par pas, l'erreur d'arrondi s'accumule sur les
@@ -61,8 +59,9 @@ from utilities2D.solvers.acoustic import AcousticSolver2D
 from utilities2D.solvers.rom import AcousticSolver2DRom
 
 Array = np.ndarray
+# Les fonctions de (x, y) sont vectorisees : elles recoivent et renvoient des tableaux.
 Source = Callable[[Array, Array, float], Array]           # source(x, y, t)
-WaveSpeed = float | Array | Callable[[Array, Array], Array]
+WaveSpeed = float | Callable[[Array, Array], Array]
 
 # Les "faces" d'un domaine 2D sont ses 4 aretes.
 FACES = ("x_min", "x_max", "y_min", "y_max")
@@ -132,15 +131,6 @@ class CartesianQuadMesh:
 
 
 # --------------------------------------------------------------------------- definition du probleme
-def evaluate_field(func, coordinates: Array, dtype=float) -> Array:
-    """Evalue func(x, y) aux points : essaie d'abord en vectorise, sinon point par point."""
-    x, y = coordinates[:, 0], coordinates[:, 1]
-    try:
-        return np.array(np.broadcast_to(np.asarray(func(x, y), dtype=dtype), x.shape))
-    except (TypeError, ValueError):
-        return np.array([func(a, b) for a, b in coordinates], dtype=dtype)
-
-
 def ricker(t: float, f0: float, t0: float | None = None) -> float:
     """Valeur de l'ondelette de Ricker (``t0=1.2/f0`` par defaut)."""
     f0 = float(f0)
@@ -235,29 +225,9 @@ class SEM2DOperators:
 
     def element_speed(self, c: WaveSpeed) -> Array:
         """Vitesse constante par element, (n_el,), element e = ex + Ix ey (cf. docstring du module)."""
-        mesh, ids = self.mesh, self.element_ids
-        n_el = ids.shape[0]
         if callable(c):
-            vals = evaluate_field(c, self.coordinates[ids].mean(axis=1))
-        else:
-            arr = np.asarray(c, dtype=float)
-            if arr.ndim == 0:
-                vals = np.full(n_el, float(arr))
-            elif arr.shape == (n_el,):
-                vals = arr.copy()
-            elif arr.shape == ids.shape:
-                vals = arr.mean(axis=1)
-            elif arr.shape == (mesh.ndof,):
-                r, n = mesh.degree, mesh.degree + 1
-                if r >= 2:
-                    j, i = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-                    interior = np.flatnonzero(((i > 0) & (i < r) & (j > 0) & (j < r)).ravel())
-                    vals = arr[ids[:, interior]].mean(axis=1)
-                else:
-                    vals = arr[ids].mean(axis=1)
-            else:
-                raise ValueError(f"c : scalaire, fonction, ({mesh.ndof},), ({n_el},) ou {ids.shape} attendu, "
-                                 f"recu la forme {arr.shape}")
+            c = c(*self.coordinates[self.element_ids].mean(axis=1).T)
+        vals = np.full(self.element_ids.shape[0], c, dtype=float)
         if not np.all(np.isfinite(vals)) or np.any(vals <= 0):
             raise ValueError("la vitesse c doit etre strictement positive et finie partout")
         return vals
@@ -323,12 +293,7 @@ class SEM2DSolver:
         """F_j(t) = W_j f(x_j, t) (quadrature GLL). source(x, y, t) -> (ndof,)."""
         if source is None:
             return np.zeros(self.mesh.ndof)
-        x, y = self.coordinates.T
-        try:
-            vals = np.broadcast_to(np.asarray(source(x, y, time), dtype=float), x.shape)
-        except (TypeError, ValueError):
-            vals = np.array([source(a, b, time) for a, b in self.coordinates], dtype=float)
-        return self.ops.W * vals
+        return self.ops.W * source(*self.coordinates.T, time)
 
     # ------------------------------------------------------------------ pas de temps
     def stable_dt(self, safety: float = 0.9) -> float:
@@ -354,24 +319,20 @@ class SEM2DSolver:
         return s
 
     def simulate(self, initial: Array, dt: float, steps: int, source: Source | None = None,
-                 initial_velocity: Array | None = None,
                  callback: Callable[[int, float, Array], None] | None = None) -> Iterator[Array]:
         """Genere u^0, ..., u^steps, un appel a AcousticSolver2D.execute() par pas.
 
-        Etat initial : u^0 = ``initial``, u^{-1} = u^0 - dt v + dt^2/2 a^0 avec a^0 = M^{-1}(F^0 - R u^0 - S v)
+        Etat initial, sans vitesse : u^0 = ``initial``, u^{-1} = u^0 + dt^2/2 a^0 avec a^0 = M^{-1}(F^0 - R u^0)
         (initialisation d'ordre 2 ; le depot seul part toujours du repos u^{-1} = u^0 = 0).
         """
         if initial.shape != (self.mesh.ndof,):
             raise ValueError("initial doit avoir la taille mesh.ndof")
-        velocity = np.zeros_like(initial, dtype=float) if initial_velocity is None else initial_velocity
-        if velocity.shape != initial.shape:
-            raise ValueError("initial_velocity doit avoir la taille mesh.ndof")
         s = self.repo_solver(dt, steps)
         current = initial.astype(float, copy=True)
         current[self.dirichlet_indices] = 0.0
-        acc = (self.source_vector(0.0, source) - self.stiffness @ current - self.damping * velocity) / self.mass
+        acc = (self.source_vector(0.0, source) - self.stiffness @ current) / self.mass
         acc[self.dirichlet_indices] = 0.0
-        previous = current - dt * velocity + 0.5 * dt**2 * acc
+        previous = current + 0.5 * dt**2 * acc
         # execute() fait d'abord tourner (Pn0, Pn1, Pn2) <- (Pn1, Pn2, Pn0) puis calcule Pn2 :
         # a l'entree d'un pas, u^n est dans Pn2 et u^{n-1} dans Pn1 (et leurs copies float64 _cP2, _cP1).
         s.Pn2[:] = current
