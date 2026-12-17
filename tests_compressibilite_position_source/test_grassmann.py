@@ -284,6 +284,21 @@ def test_projection_errors_match_residual_and_eckart_young():
     assert np.isnan(gw.projection_errors(Phi[:, :10], S, w, [20])[0])            # N > nombre de modes
 
 
+def test_group_singular_values_give_the_neglected_energy():
+    """energie_cumulee.png : 1 - E(N), calculee avec les sigma_i d'un groupe, est l'erreur de projection^2 de ses
+    snapshots."""
+    rng = np.random.default_rng(2)
+    w = _weights(rng)
+    S = rng.standard_normal((N_X, 4, 10)) * 0.7 ** np.arange(10)
+    bases, sigmas = gw.build_bases(S, w)
+    local, pairs, glob = bases
+    assert [len(sigmas[m]) for m in ("locale", "paire", "globale")] == [4, 3, 1]
+    for Phi, sigma, group in ((local[2], sigmas["locale"][2], S[:, 2]),
+                              (pairs[1], sigmas["paire"][1], S[:, 1:3].reshape(N_X, -1)),
+                              (glob, sigmas["globale"][0], S.reshape(N_X, -1))):
+        assert np.allclose(gw.projection_errors(Phi, group, w, [1, 4, 8]) ** 2, cw.residual_energy(sigma)[[0, 3, 7]])
+
+
 def test_summarize():
     stats = gw.summarize({"m": np.array([[1.0, 3.0, 2.0], [np.nan] * 3])})["m"]      # 2e ligne : base inexistante
     assert np.allclose(stats, [[3.0, 2.0], [np.nan, np.nan]], equal_nan=True)
@@ -301,7 +316,7 @@ def test_errors_of_a_smooth_family():
         return np.stack([np.exp(-(((xi[:, None] - x) ** 2 - t ** 2 / 4) / 0.05) ** 2) for x in x_sources[sources]], 1)
 
     w = np.full(N_X, 1.0 / N_X)
-    err = gw.compute_errors(snapshots, w, x_sources, train, test, gw.build_bases(snapshots(train), w), batch=10)
+    err = gw.compute_errors(snapshots, w, x_sources, train, test, gw.build_bases(snapshots(train), w)[0], batch=10)
     for m, e in err.items():
         ok = np.isfinite(e) & np.isfinite(err["propre"])
         assert np.all(e[ok] >= err["propre"][ok] - 1e-7), m
@@ -318,7 +333,7 @@ def test_online_models_match_hybrid(config):
     w, x_train, n = p.w[iR], p.x_sources[p.train], 4
     S = cw.simulate_snapshots(p, p.g[:, p.train])[iR]
     part = gw.split_problem(p, iF, iR)
-    local, pairs, glob = (gw.pod_groups(S, w, k) for k in (1, 2, p.train.size))
+    local, pairs, glob = (gw.pod_groups(S, w, k)[0] for k in (1, 2, p.train.size))
     assert (len(local), len(pairs), len(glob)) == (17, 16, 1)
     s = p.test[3]
     x, g = p.x_sources[s], p.g[:, [s]]
@@ -346,7 +361,8 @@ def test_full_study_writes_consistent_results(tmp_path, monkeypatch):
     monkeypatch.setattr(gw, "REPETITIONS_TEMPS", 1)
     a = cw.parse_args([*OPTIONS, *DENSE, "--output", str(tmp_path)])
     cw.run_logged(gw.run, a)
-    for name in ("erreur_N.png", "erreur_position.png", "angles.png", "resultats.csv", "erreur_cout.png"):
+    for name in ("erreur_N.png", "energie_cumulee.png", "erreur_position.png", "angles.png", "resultats.csv",
+                 "erreur_cout.png"):
         assert (tmp_path / name).stat().st_size > 0, name
     with open(tmp_path / "modele_reduit.csv") as f:
         rows = list(csv.DictReader(f))
@@ -391,7 +407,7 @@ def test_frequency_study(tmp_path, monkeypatch):
     assert (a.output / "erreur_frequence.png").stat().st_size > 0
     with open(a.output / "erreur_frequence.csv") as f:
         rows = {(float(r["f0"]), r["methode"], int(r["N"])): float(r["erreur_pire_cas"]) for r in csv.DictReader(f)}
-    stats = gw.summarize(gw.projection_data(cw.build_problem(a), a.taille_lot, (5, 10))[2])
+    stats = gw.summarize(gw.projection_data(cw.build_problem(a), a.taille_lot, (5, 10))[-1])
     for m, st in stats.items():
         assert np.isclose(rows[4, m, 10], st[1, 0], rtol=1e-3, equal_nan=True), m
     assert rows[2, "globale", 10] < rows[4, "globale", 10]
@@ -443,7 +459,7 @@ def test_distance_study(tmp_path, monkeypatch):
     # Calcul direct pour h = (x_hi - x_lo) / 12 et la methode `voisin`
     x_train, x_test, w = np.linspace(x_lo, x_hi, 13), ed.test_positions(x_lo, x_hi), p.w[p.idx_R]
     S, U = (cw.simulate_snapshots(p, cw.source_matrix(p, x))[p.idx_R] for x in (x_train, x_test))
-    local = gw.pod_groups(S, w, 1)
+    local = gw.pod_groups(S, w, 1)[0]
     direct = []
     for j, x in enumerate(x_test):
         Phi, u = local[np.argmin(np.abs(x_train - x))][:, :8], U[:, j]

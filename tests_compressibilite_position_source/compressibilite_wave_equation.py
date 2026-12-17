@@ -713,24 +713,38 @@ def plot_errors(path, p, bases, methods):
     save_figure(fig, (ax, ax_err), path)
 
 
+def draw_tolerances(ax):
+    """Pointilles : energie negligee tol^2, soit une erreur de projection tol, pour chaque tolerance."""
+    for tol in TOLERANCES:
+        ax.axhline(tol ** 2, color="k", ls=":", lw=1)
+        ax.annotate(f"erreur {tol:g}", (1, tol ** 2), xytext=(2, 3), textcoords="offset points", fontsize=8)
+
+
+def mark_tolerances(ax, residual, color, **text):
+    """Etoiles : plus petit N dont l'energie negligee residual[N - 1] est <= tol^2. text : position du texte."""
+    for tol in TOLERANCES:
+        n = np.argmax(residual <= tol ** 2) + 1
+        ax.plot(n, residual[n - 1], "*", color=color, ms=9, zorder=3)
+        ax.annotate(str(n), (n, residual[n - 1]), textcoords="offset points", fontsize=8, color=color,
+                    **{"xytext": (5, 4), **text})
+
+
 def plot_energy(path, bases, sigma, methods):
     """energie_cumulee.png : energie negligee 1 - E(N) de la POD, et erreur d'entrainement^2 des autres methodes (jamais
-    sous la POD)."""
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5), sharey=True)
+    sous la POD). Etoiles : plus petit N de la POD pour chaque tolerance."""
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5), sharex=True, sharey=True)
     for ax, (config, s) in zip(axes, sigma.items()):
         residual = residual_energy(s)
-        ax.semilogy(np.arange(1, s.size + 1), residual, color=STYLES["svd"]["color"], label="SVD (optimal)")
+        draw_tolerances(ax)
+        ax.loglog(np.arange(1, s.size + 1), residual, color=STYLES["svd"]["color"], label="SVD (optimal)")
         for method in methods:
             if method != "svd":
                 family = family_of(bases, config, method)
-                ax.semilogy([b["N"] for b in family], [b["erreur_entrainement"] ** 2 for b in family], ls="none",
-                            mfc="none", label=NOMS[method], **STYLES[method])
-        for tol in TOLERANCES:                             # erreur de projection tol <-> energie negligee tol^2
-            k = np.argmax(residual <= tol ** 2) + 1
-            ax.plot(k, residual[k - 1], "k*", ms=9)
-            ax.annotate(f"N = {k} (erreur {tol:g})", (k, residual[k - 1]), xytext=(8, 4), textcoords="offset points",
-                        fontsize=8)
-        ax.set(xlabel="N", title=config, ylim=(1e-16, 2))
+                ls = "none" if method == "rsvd" else "-"           # rSVD : confondue avec la courbe SVD
+                ax.loglog([b["N"] for b in family], [b["erreur_entrainement"] ** 2 for b in family], ls=ls, ms=5,
+                          label=NOMS[method], **STYLES[method])
+        mark_tolerances(ax, residual, "k", xytext=(-6, -10), ha="right")
+        ax.set(xlabel="N", title=config, ylim=(1e-15, 2))
     axes[0].set_ylabel("energie negligee 1 - E(N), snapshots d'entrainement")
     save_figure(fig, axes, path)
 

@@ -37,7 +37,7 @@ Bases comparees, a taille N egale :
 Les options du probleme sont celles de compressibilite_wave_equation.py (celles qui ne concernent que ses methodes, ses
 temps ou ses GIF sont sans effet ici). Resultats dans grassmann_wave_equation_results/n_train_<--n-train>/ (--output
 remplace grassmann_wave_equation_results, le sous-dossier reste) :
-    projection       erreur_N.png, erreur_position.png, angles.png, resultats.csv ;
+    projection       erreur_N.png, energie_cumulee.png, erreur_position.png, angles.png, resultats.csv ;
     modele reduit    erreur_cout.png, modele_reduit.csv ;
     frequence        erreur_frequence.png, erreur_frequence.csv, execution_frequence.log (avec --frequences) ;
     execution.log    tout ce qui s'affiche.
@@ -86,15 +86,19 @@ COULEURS = {"propre": "k", "grassmann_2": "tab:red", "grassmann_4": "tab:orange"
 
 # ============================================================ bases et erreur de projection
 def pod_groups(S, w, k):
-    """Une base POD par groupe de k sources d'entrainement consecutives ; S : snapshots (ddl, source, instant). k = 1 :
-    bases locales, k = 2 : paires, k = nombre de sources : une seule base, la globale."""
-    return [cw.pod_svd(S[:, i:i + k].reshape(len(S), -1), w)[0] for i in range(S.shape[1] - k + 1)]
+    """Une POD par groupe de k sources d'entrainement consecutives ; S : snapshots (ddl, source, instant). k = 1 : bases
+    locales, k = 2 : paires, k = nombre de sources : une seule base, la globale. Retourne (bases, valeurs singulieres),
+    deux listes d'un element par groupe."""
+    pods = [cw.pod_svd(S[:, i:i + k].reshape(len(S), -1), w) for i in range(S.shape[1] - k + 1)]
+    return [Phi for Phi, _ in pods], [sigma for _, sigma in pods]
 
 
 def build_bases(S, w):
     """Construit les bases POD a partir des snapshots d'entrainement S (ddl, source, instant). Retourne (locales,
-    paires, globale) : une base par source, une par couple de sources voisines, et une seule pour toutes les sources."""
-    return pod_groups(S, w, 1), pod_groups(S, w, 2), pod_groups(S, w, S.shape[1])[0][:, :max(N_BASES)]
+    paires, globale), soit une base par source, une par couple de sources voisines et une seule pour toutes les sources,
+    puis {"locale", "paire", "globale": valeurs singulieres de chaque groupe}."""
+    (local, s_local), (pairs, s_pairs), (glob, s_glob) = (pod_groups(S, w, k) for k in (1, 2, S.shape[1]))
+    return (local, pairs, glob[0][:, :max(N_BASES)]), {"locale": s_local, "paire": s_pairs, "globale": s_glob}
 
 
 def left_node(x_train, x):
@@ -306,7 +310,7 @@ def study_rom(p, batch):
             k = {"paire": 2, "globale": p.train.size}.get(method, 1)
             if k not in pods:
                 t0 = time.perf_counter()
-                bases = pod_groups(S[iR], w, k)
+                bases = pod_groups(S[iR], w, k)[0]
                 pods[k] = bases, time.perf_counter() - t0
             bases, t_pod = pods[k]
             for n in sizes:
@@ -362,6 +366,30 @@ def plot_error_vs_n(path, stats):
     ax.set_ylabel(ERREUR_PROJECTION)
     ax.set_title("Pire source de test")
     cw.save_figure(fig, [ax], path)
+
+
+def plot_energy(path, sigmas, err):
+    """energie_cumulee.png : energie negligee avec N modes, 1 - E(N), ou E(N) = sum_{i<=N} sigma_i^2 / sum_i sigma_i^2.
+    A gauche, snapshots d'entrainement : calculee avec les sigma_i de chaque POD, moyenne sur les groupes de sources.
+    Aux sources d'entrainement, `propre`, `voisin` et grassmann_k sont la base locale : meme courbe.
+    A droite, sources de test : err_proj^2, moyenne sur les sources. Une base interpolee n'a pas de sigma_i, mais pour
+    `propre` err_proj^2 = 1 - E(N) : c'est la meme quantite, et la borne inferieure des autres methodes."""
+    fig, (ax_train, ax_test) = plt.subplots(1, 2, figsize=(14, 5.5), sharex=True, sharey=True)
+    names = {"locale": "locale (= propre, voisin, grassmann_k)"}
+    for m, groups in sigmas.items():
+        residual = np.mean([cw.residual_energy(s) for s in groups], axis=0)
+        color = COULEURS["propre" if m == "locale" else m]
+        ax_train.loglog(np.arange(1, residual.size + 1), residual, color=color, label=names.get(m, m))
+        cw.mark_tolerances(ax_train, residual, color)
+    for m, e in err.items():
+        ax_test.loglog(N_BASES, np.mean(e ** 2, axis=1), "o-", ms=4, color=COULEURS[m], label=m)
+    for ax in (ax_train, ax_test):
+        cw.draw_tolerances(ax)
+        ax.set(xlabel="N", ylim=(1e-15, 2))
+    ax_train.set_ylabel("energie negligee 1 - E(N), moyenne")
+    ax_train.set_title("Snapshots d'entrainement (valeurs singulieres)")
+    ax_test.set_title("Sources de test (erreur de projection au carre)")
+    cw.save_figure(fig, (ax_train, ax_test), path)
 
 
 def plot_error_vs_position(path, err, x_sources, train, test):
@@ -442,7 +470,8 @@ def plot_error_vs_frequency(path, rows):
 
 # ============================================================ programme principal
 def projection_data(p, batch, n_bases):
-    """Bases d'entrainement et erreurs de projection sur les sources de test : (bases, poids w, erreurs)."""
+    """Bases d'entrainement et erreurs de projection sur les sources de test : (bases, valeurs singulieres, poids w,
+    erreurs)."""
     # On ne garde que les ddl etudies (hors region SEM, ou tous)
     idx = p.idx_R if PARTIE == "reste" else np.arange(p.free.size)
     w = p.w[idx]
@@ -451,17 +480,18 @@ def projection_data(p, batch, n_bases):
         """Champs (ddl, source, instant) des sources demandees."""
         return cw.simulate_snapshots(p, p.g[:, sources])[idx]
 
-    bases = build_bases(snapshots(p.train), w)
-    return bases, w, compute_errors(snapshots, w, p.x_sources, p.train, p.test, bases, batch, n_bases)
+    bases, sigmas = build_bases(snapshots(p.train), w)
+    return bases, sigmas, w, compute_errors(snapshots, w, p.x_sources, p.train, p.test, bases, batch, n_bases)
 
 
 def study_projection(p, a):
     """Erreur de projection : bases d'entrainement, erreurs sur les sources de test, tableau et figures."""
-    bases, w, err = projection_data(p, a.taille_lot, N_BASES)
+    bases, sigmas, w, err = projection_data(p, a.taille_lot, N_BASES)
     stats = summarize(err)
     print_table(stats, p.test.size)
     cw.write_csv(a.output / "resultats.csv", results_rows(stats))
     plot_error_vs_n(a.output / "erreur_N.png", stats)
+    plot_energy(a.output / "energie_cumulee.png", sigmas, err)
     plot_error_vs_position(a.output / "erreur_position.png", err, p.x_sources, p.train, p.test)
     plot_angles(a.output / "angles.png", bases[0], w, np.diff(p.x_sources[p.train]).mean(), p.lam)
 
@@ -494,7 +524,7 @@ def study_frequency(a):
     for f0 in a.frequences:
         print(f"\n=== f0 = {f0:g} Hz ===")
         p = cw.build_problem(at_frequency(a, f0, region))
-        for m, st in summarize(projection_data(p, a.taille_lot, N_FREQUENCE)[2]).items():
+        for m, st in summarize(projection_data(p, a.taille_lot, N_FREQUENCE)[-1]).items():
             rows += [dict(f0=f0, methode=m, N=n, erreur_pire_cas=worst, erreur_moyenne=mean)
                      for n, (worst, mean) in zip(N_FREQUENCE, st)]
         cw.write_csv(a.output / "erreur_frequence.csv", rows)  # a chaque frequence : rien n'est perdu si on arrete

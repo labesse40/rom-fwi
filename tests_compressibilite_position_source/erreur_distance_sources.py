@@ -69,7 +69,7 @@ def study_distance(p, a):
         print(f"\nh = {h:g} m ({h / p.lam:.3f} lambda_0), {n_train} sources d'entrainement")
         err = gw.compute_errors(lambda sources: U[:, sources - n_train], w, np.concatenate([x_train, x_test]),
                                 np.arange(n_train), n_train + np.arange(N_TEST),
-                                gw.build_bases(simulate(x_train), w), N_TEST, a.N)
+                                gw.build_bases(simulate(x_train), w)[0], N_TEST, a.N)
         for m, st in gw.summarize(err).items():
             rows += [dict(distance_m=h, distance_lambda0=float(h / p.lam), n_train=n_train, methode=m, N=n,
                           erreur_pire_cas=float(worst), erreur_moyenne=float(mean))
