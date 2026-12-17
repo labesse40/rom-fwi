@@ -36,6 +36,7 @@ l'erreur est <= TOL_TEMPS. Tests : pytest test_compressibilite_wave_equation.py
 """
 import argparse
 import csv
+import io
 import sys
 import time
 from contextlib import redirect_stdout
@@ -47,17 +48,16 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numba
 import numpy as np
 import scipy.linalg as sla
 from matplotlib.animation import FuncAnimation
-from numpy.polynomial.hermite_e import hermeval
+from mpi4py import MPI
 from sklearn.utils.extmath import randomized_svd
 from threadpoolctl import threadpool_limits
 
-from sem2d_depot import (FACES, VELOCITY_MODEL_TYPES, CartesianQuadMesh, SEM2DSolver, gram_schmidt_depot, ricker,
-                         sand_block_extent, velocity_field)
-from utilities2D.solvers.rom import reduced_row_operators
+from sem2d_depot import (FACES, VELOCITY_MODEL_TYPES, CartesianQuadMesh, Leapfrog, SEM2DSolver, ricker,
+                         sand_block_extent, simulate_snapshots, source_matrix, velocity_field)
+from utilities2D.solvers.rom import AcousticSolver2DRom, reduced_row_operators
 
 # ============================================================ parametres (la plupart ont aussi une option)
 # --- physique
@@ -199,16 +199,6 @@ def build_region(a, mesh, speed):
     return region, lam, x_lo, x_hi
 
 
-def source_matrix(p, x_sources, order=0):
-    """Second membre spatial g de l'equation pour chaque position x_s : tableau (ddl, source).
-
-    order = 0 : la source gaussienne W exp(-|x - x_s|^2 / (2 sigma^2)). order = k >= 1 (MOR-TL) : sa derivee k-ieme par
-    rapport a x_s, ou apparait le polynome d'Hermite He_k ; simuler avec cette source donne d^k u / dx_s^k."""
-    x, y = p.mesh.coordinates[p.free].T
-    xi, eta = (x[:, None] - x_sources) / p.sigma, (y[:, None] - p.source_y) / p.sigma
-    return p.W[:, None] * hermeval(xi, [0] * order + [1]) / p.sigma ** order * np.exp(-(xi ** 2 + eta ** 2) / 2)
-
-
 def build_problem(a):
     """Construit l'objet `p` qui contient tout le probleme et que les autres fonctions recoivent en argument.
 
@@ -258,62 +248,7 @@ def build_problem(a):
     return p
 
 
-# ============================================================ schemas en temps (leapfrog)
-@numba.njit(cache=True)
-def leapfrog_batch(indptr, indices, data, u, prev, m2, minus, plus, dt2, f, g, out):
-    """Un pas de temps du SEM pour un lot de sources (une par colonne), ecrit dans `out` :
-        out = (m2 u - dt2 R u - minus prev + dt2 f g) / plus
-    Meme produit par R (CSR) que csr_matvec du depot, mais R n'est lue qu'une fois pour tout le lot."""
-    n, B = u.shape
-    Ru = np.empty(B)
-    for i in range(n):
-        Ru[:] = 0.0
-        # ligne i du produit R u, pour toutes les sources
-        for jj in range(indptr[i], indptr[i + 1]):
-            v, j = data[jj], indices[jj]
-            for b in range(B):
-                Ru[b] += v * u[j, b]
-        for b in range(B):
-            out[i, b] = (m2[i] * u[i, b] - dt2 * Ru[b] - minus[i] * prev[i, b] + dt2 * f * g[i, b]) / plus[i]
-
-
-@numba.njit(cache=True)
-def leapfrog_single(u, prev, Ru, m2, minus, plus, dt2, f, g, out):
-    """Un pas de temps du SEM pour une seule source : meme formule que leapfrog_batch, Ru deja calcule (le produit creux
-    de scipy est alors plus rapide)."""
-    for i in range(u.shape[0]):
-        out[i] = (m2[i] * u[i] - dt2 * Ru[i] - minus[i] * prev[i] + dt2 * f * g[i]) / plus[i]
-
-
-class Leapfrog:
-    """Simulation SEM pas a pas, pour les sources g (une par colonne), sur tous les ddl ou seulement sur `idx` :
-        (M + dt/2 S) u^{n+1} = 2 M u^n - dt^2 R u^n - (M - dt/2 S) u^{n-1} + dt^2 f_n g
-    M et S sont diagonales : chaque pas est explicite, sans systeme a resoudre. Depart au repos.
-    `u` est le champ courant ; c'est un tampon reutilise : le copier pour le garder."""
-
-    def __init__(self, p, g, idx=None):
-        """Prepare les coefficients du schema et les trois champs u^{n-1} (prev), u^n (u) et u^{n+1} (next)."""
-        R, m, s = p.R, p.m, p.s
-        if idx is not None:
-            R, m, s, g = R[idx][:, idx], m[idx], s[idx], g[idx]
-        self.R, self.ft, self.dt2 = R, p.ft, p.dt ** 2
-        self.m2, self.minus, self.plus = 2 * m, m - 0.5 * p.dt * s, m + 0.5 * p.dt * s
-        self.g = np.ascontiguousarray(g)
-        self.u = np.zeros_like(self.g)
-        # u^{-1} tel que le champ et sa vitesse soient nuls a t = 0 (ordre 2)
-        self.prev = 0.5 * self.dt2 * p.ft[0] * self.g / m[:, None]
-        self.next = np.empty_like(self.g)
-
-    def advance(self, n):
-        """Passe de u^n a u^{n+1}, puis echange les trois tampons."""
-        diag = self.m2, self.minus, self.plus, self.dt2, self.ft[n]
-        if self.g.shape[1] == 1:
-            leapfrog_single(self.u[:, 0], self.prev[:, 0], self.R @ self.u[:, 0], *diag, self.g[:, 0], self.next[:, 0])
-        else:
-            leapfrog_batch(self.R.indptr, self.R.indices, self.R.data, self.u, self.prev, *diag, self.g, self.next)
-        self.prev, self.u, self.next = self.u, self.next, self.prev
-
-
+# ============================================================ modele reduit couple au SEM
 class Hybrid:
     """Modele reduit pas a pas : SEM sur les ddl iF, u = Psi a sur les ddl iR (N inconnues a au lieu de iR.size), les
     deux parties echangeant leurs valeurs a l'interface. Meme schema en temps que Leapfrog. iF vide : POD seul.
@@ -326,8 +261,7 @@ class Hybrid:
         """Projette les operateurs sur la base Phi (une fois pour toutes, avant la boucle en temps)."""
         self.iF, self.iR, self.ft, self.N = iF, iR, p.ft, Phi.shape[1]
         # Changement de base Phi -> Psi, pour que la raideur reduite soit l'identite
-        L = np.linalg.cholesky(Phi.T @ (p.R[iR][:, iR] @ Phi))
-        self.Psi = Psi = np.ascontiguousarray(sla.solve_triangular(L, Phi.T, lower=True).T)
+        self.Psi = Psi = normalize_basis(Phi, Phi.T @ (p.R[iR][:, iR] @ Phi))
         # Masse, amortissement et sources reduits
         Mr, Sr, gr = Psi.T @ (p.m[iR, None] * Psi), Psi.T @ (p.s[iR, None] * Psi), Psi.T @ g[iR]
         # Couplage : seules les lignes non nulles de R_FR (noeuds de l'interface) comptent
@@ -364,19 +298,18 @@ class Hybrid:
         return u
 
 
-def simulate_snapshots(p, g, steps=None):
-    """Lance le SEM complet pour les sources g et garde le champ aux pas `steps` (defaut : p.snap).
-    Retourne un tableau (ddl, source, instant)."""
-    steps = p.snap if steps is None else steps
-    sem, out = Leapfrog(p, g), []
-    for n in range(steps[-1]):
-        sem.advance(n)
-        if n + 1 in steps:
-            out.append(sem.u.copy())
-    return np.stack(out, axis=2)
-
-
 # ============================================================ bases reduites
+def normalize_basis(Phi, G):
+    """Base Psi du meme espace que Phi, orthonormee pour le produit scalaire dont G est la matrice de Gram sur Phi :
+    G = Phi^T A Phi donne Psi^T A Psi = I (Cholesky)."""
+    return np.ascontiguousarray(sla.solve_triangular(np.linalg.cholesky(G), Phi.T, lower=True).T)
+
+
+def projection_residual(Phi, S, w):
+    """Part de S (un champ par colonne) que la base Phi ne represente pas : S - Phi Phi^T diag(w) S."""
+    return S - Phi @ (Phi.T @ (w[:, None] * S))
+
+
 def pod_svd(S, w):
     """Base POD des snapshots S (un par colonne). Retourne (Phi, sigma) : modes ranges du plus au moins energetique,
     avec Phi^T diag(w) Phi = I, et valeurs singulieres. Les N premiers modes sont la meilleure base de taille N pour S.
@@ -398,17 +331,41 @@ def pod_rsvd(S, w, n, oversampling=RSVD_P, power_iter=RSVD_Q, seed=RSVD_SEED):
 
 
 def depot_basis(p, candidates, iR, eps):
-    """Base QR-MOR ou MOR-TL : Gram-Schmidt tronque du depot sur les ddl iR. Un candidat est ajoute a la base si la part
-    que la base ne represente pas encore depasse le seuil eps (en norme R, au carre). candidates : liste par ordre de
-    Taylor de tableaux (ddl, n) ; ils sont prolonges par 0 hors de iR, leur norme R est donc celle du reste."""
-    rows, full = p.free[iR], []
-    for S in candidates:
-        full.append(np.zeros((p.mesh.ndof, S.shape[1])))
-        full[-1][rows] = S[iR]
-    Phi = gram_schmidt_depot(p.solver, full, eps, TAILLE_BUFFER)[rows]
-    # Meme espace, mais base orthonormee pour le produit scalaire w, comme la POD
-    L = np.linalg.cholesky(Phi.T @ (p.w[iR, None] * Phi))
-    return np.ascontiguousarray(sla.solve_triangular(L, Phi.T, lower=True).T)
+    """Base QR-MOR ou MOR-TL sur les ddl iR : Gram-Schmidt du depot (AcousticSolver2DRom), appele sur des snapshots deja
+    calcules comme la FWI MOR-TL l'appelle pendant la propagation.
+
+    candidates[k] : snapshots (ddl, n_k) de l'ordre de Taylor k (0 : champ, k >= 1 : derivees en x_s), dans l'ordre de
+    capture. Ils sont prolonges par 0 hors de iR : leur norme R est celle du reste.
+      * gram_schmidt_mpi_buffer(k) : Gram-Schmidt tronque en norme R, par paquets de TAILLE_BUFFER snapshots. Un
+        candidat v est garde si ||v - P v||_R^2 > eps ||v||_R^2, P projection sur la base deja construite pour le meme
+        ordre ;
+      * create_final_basis : tous les ordres reunis, tries par instant de capture, puis Gram-Schmidt modifie final.
+    Les vecteurs du depot sont en float32. La base est ensuite orthonormalisee pour le produit scalaire w, comme la POD
+    (meme espace)."""
+    mesh, L, comm = p.mesh, len(candidates) - 1, MPI.COMM_WORLD
+    rom = AcousticSolver2DRom(dt=1.0, min_time=0.0, max_time=1.0, source_type="ricker2", source_freq=1.0,
+                              L=[float(x) for x in mesh.lengths], Nxy=[int(n) for n in mesh.elements],
+                              K=int(mesh.degree), bound=p.solver.bound, freesurface=p.solver.freesurface,
+                              order_frechet=L, order_gs=L, epsilon_gs=float(eps), buffer_size_gs=TAILLE_BUFFER)
+    with redirect_stdout(io.StringIO()):                       # le depot affiche "Initializing solver"
+        rom.initialize(rank=0, comm=comm, vel=p.solver.c_element.copy())
+    rom.init_basis_capture()                                   # paquets vides (zeros), une base par ordre
+    rows = p.free[iR]
+    for k, S in enumerate(candidates):
+        for j, v in enumerate(S[iR].T):
+            i = int(rom.buffer_iter[k])
+            rom.buffer_rom[k, i, rows] = v
+            # Instant de capture : le tri final garde ensemble les ordres d'une meme capture
+            rom.buffer_time_index[k, i] = j * (L + 1) + k
+            rom.buffer_iter[k] += 1
+            if rom.buffer_iter[k] == rom.buffer_size or j == S.shape[1] - 1:
+                rom.gram_schmidt_mpi_buffer(k, comm)
+                rom.buffer_iter[k] = 0
+                rom.buffer_rom[k] = 0.0
+    with redirect_stdout(io.StringIO()):                       # ... et "Number of ROM basis functions"
+        rom.create_final_basis(comm)
+    Phi = np.asarray(rom.phi, dtype=float).T[rows]
+    return normalize_basis(Phi, Phi.T @ (p.w[iR, None] * Phi))
 
 
 def build_family(p, a, method, iR, candidates):
@@ -446,14 +403,13 @@ def build_bases(p, a, candidates):
     bases, sigma = [], {}
     for config, (_, iR) in p.configs.items():
         # Valeurs singulieres exactes : erreur optimale, pour energie_cumulee.png
-        S, w = candidates[0][iR], p.w[iR, None]
-        sigma[config] = np.linalg.svd(np.sqrt(w) * S, compute_uv=False)
+        S, w = candidates[0][iR], p.w[iR]
+        sigma[config] = np.linalg.svd(np.sqrt(w)[:, None] * S, compute_uv=False)
         for method in a.methode:
             family = build_family(p, a, method, iR, candidates)
             print(f"  {config}, {NOMS[method]} : {len(family)} bases")
             for eps, Phi in family:
-                # part des snapshots d'entrainement que la base ne represente pas
-                err2 = np.sum(w * (S - Phi @ (Phi.T @ (w * S))) ** 2) / np.sum(w * S ** 2)
+                err2 = np.sum(w[:, None] * projection_residual(Phi, S, w) ** 2) / np.sum(w[:, None] * S ** 2)
                 bases.append(dict(config=config, methode=method, eps=eps, N=Phi.shape[1], Phi=Phi,
                                   erreur_entrainement=np.sqrt(err2)))
     return bases, sigma
@@ -530,9 +486,10 @@ def evaluate(p, bases, batch, sources=None):
                 for config, (_, iR) in p.configs.items():
                     norm2[config] = norm2[config] + p.w[iR] @ exact.u[iR] ** 2
                 for basis, model in zip(bases, models):
-                    uR, wR, Phi = exact.u[model.iR], p.w[model.iR], basis["Phi"]
+                    wR = p.w[model.iR]
+                    residual = projection_residual(basis["Phi"], exact.u[model.iR], wR)
                     basis["erreur"][lot] += p.w @ (model.field() - exact.u) ** 2
-                    basis["projection"][lot] += wR @ (uR - Phi @ (Phi.T @ (wR[:, None] * uR))) ** 2
+                    basis["projection"][lot] += wR @ residual ** 2
         # Fin du lot : des ecarts cumules aux erreurs relatives
         for basis in bases:
             basis["erreur"][lot] = np.sqrt(basis["erreur"][lot] / norm2["POD_seul"])          # domaine entier

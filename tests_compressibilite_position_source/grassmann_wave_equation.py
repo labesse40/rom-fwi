@@ -48,7 +48,8 @@ from matplotlib.ticker import LogLocator, NullFormatter
 from threadpoolctl import threadpool_limits
 
 import compressibilite_wave_equation as cw
-from grassmann import CompactGrassmannInterpolator, principal_angles
+from grassmann import CompactGrassmannInterpolator, largest_angles, left_node
+from sem2d_depot import Leapfrog, simulate_snapshots
 from utilities2D.solvers.rom import reduced_row_operators
 
 N_BASES = (5, 10, 20, 30, 40, 45, 60, 80, 150, 300, 500, 800, 1000)   # une base locale a au plus N_SNAPSHOTS modes
@@ -86,23 +87,12 @@ def build_bases(S, w):
     return (local, pairs, glob[0][:, :max(N_BASES)]), {"locale": s_local, "paire": s_pairs, "globale": s_glob}
 
 
-def left_node(x_train, x):
-    """Numero i de la source d'entrainement telle que x soit entre x_train[i] et x_train[i + 1]."""
-    return int(np.clip(np.searchsorted(x_train, x), 1, x_train.size - 1)) - 1
-
-
 def captured_errors(C, total, sizes):
     """Erreur de projection sur les N premiers vecteurs d'une base orthonormee, pour chaque N de sizes (nan si la base a
     moins de N vecteurs). C (vecteur, instant) : coefficients des snapshots sur la base ; total = ||S||^2. Pythagore :
     ||S - P S||^2 = ||S||^2 - ||C||^2, erreur fiable jusqu'a ~1e-8."""
     kept = np.cumsum(np.sum(C ** 2, axis=1))
     return np.array([np.sqrt(max(total - kept[n - 1], 0.0) / total) if n <= kept.size else np.nan for n in sizes])
-
-
-def projection_errors(Phi, S, w, sizes):
-    """Mesure ce que la base Phi ne represente pas : erreur de projection de S (ddl, instant) sur les N premiers modes
-    de Phi, pour chaque N de sizes."""
-    return captured_errors(Phi.T @ (w[:, None] * S), np.sum(w[:, None] * S ** 2), sizes)
 
 
 def compute_errors(snapshots, w, x_sources, train, test, bases, batch, n_bases=N_BASES):
@@ -124,13 +114,13 @@ def compute_errors(snapshots, w, x_sources, train, test, bases, batch, n_bases=N
             # Source d'entrainement la plus proche, et intervalle d'entrainement qui contient x
             nearest = np.argmin(np.abs(x_train - x))
             left = left_node(x_train, x)
+            WS = w[:, None] * S
+            total = np.sum(w[:, None] * S ** 2)
             # Bases emboitees : une seule projection donne l'erreur pour toutes les tailles N
             for m, Phi in (("propre", cw.pod_svd(S, w)[0]), ("voisin", local[nearest]), ("paire", pairs[left]),
                            ("globale", glob)):
-                err[m][:, j] = projection_errors(Phi, S, w, n_bases)
+                err[m][:, j] = captured_errors(Phi.T @ WS, total, n_bases)
             # Bases interpolees en x, Q Y : une par taille N, mais S n'est projete qu'une fois, sur Q
-            WS = w[:, None] * S
-            total = np.sum(WS * S)
             for k, interp in interps.items():
                 coordinates, block = interp.coordinates_by_size(x, sizes)
                 C = block.Q.T @ WS
@@ -148,12 +138,6 @@ def summarize(err):
     """Resume les erreurs sur les sources de test : {methode: tableau (N, 2)}, colonnes = pire erreur et erreur moyenne
     (nan si la base n'existe pas)."""
     return {m: np.stack([e.max(axis=1), e.mean(axis=1)], axis=1) for m, e in err.items()}
-
-
-def largest_angles(local, w, n, step=1):
-    """Plus grand angle principal entre les bases locales i et i + step, tronquees a n modes, pour chaque i : proche de
-    0, les deux espaces se ressemblent ; proche de pi/2, une direction de l'un est absente de l'autre."""
-    return np.array([principal_angles(P[:, :n], Q[:, :n], w)[-1] for P, Q in zip(local, local[step:])])
 
 
 def print_table(stats, n_test):
@@ -175,7 +159,7 @@ def results_rows(stats):
 # ============================================================ modele reduit complet
 def split_problem(p, iF, iR):
     """Decoupe les operateurs SEM entre iF (partie gardee en SEM, eventuellement vide) et iR (partie reduite). R, m, s,
-    ft et dt sont ceux de la partie SEM : cet objet remplace `p` pour cw.Leapfrog."""
+    ft et dt sont ceux de la partie SEM : cet objet remplace `p` pour Leapfrog."""
     R_FR = p.R[iF][:, iR]
     interface = np.flatnonzero(np.diff(R_FR.indptr))           # noeuds de iF couples a iR
     return SimpleNamespace(iF=iF, iR=iR, R=p.R[iF][:, iF], m=p.m[iF], s=p.s[iF], ft=p.ft, dt=p.dt, interface=interface,
@@ -193,8 +177,7 @@ def reduce_operators(projected, dt, Y):
     Memes formules que cw.Hybrid : Psi = Q Z engendre le meme espace que Phi, avec Psi^T R Psi = I. `inv` est
     dt^2 (M + dt/2 S)^-1 reduit, qui multiplie les sources."""
     R, M, S, G = projected
-    L = np.linalg.cholesky(Y.T @ R @ Y)
-    Z = np.ascontiguousarray(sla.solve_triangular(L, Y.T, lower=True).T)
+    Z = cw.normalize_basis(Y, Y.T @ R @ Y)
     M, S, G = Z.T @ M @ Z, Z.T @ S @ Z, G @ Z
     A, inv = reduced_row_operators(M, S, np.eye(len(M)), dt, 0, len(M))
     return SimpleNamespace(Z=Z, G=G, A=A, inv=inv, C=inv @ G.T, M=sla.cho_factor(M))
@@ -212,7 +195,7 @@ class OnlineModel(cw.Hybrid):
         self.B = red.inv @ gr
         self.x = np.zeros((2 * self.N, g.shape[1]))            # [a^n ; a^{n-1}], depart au repos
         self.x[self.N:] = 0.5 * part.dt ** 2 * part.ft[0] * sla.cho_solve(red.M, gr)
-        self.sem = cw.Leapfrog(part, g[part.iF])
+        self.sem = Leapfrog(part, g[part.iF])
         self.to_interface = part.dt ** 2 / self.sem.plus[self.interface, None]
 
     def snapshots(self, steps):
@@ -283,10 +266,10 @@ def study_rom(p, batch):
     """Modele reduit complet : erreur sur toutes les sources de test et temps de calcul, pour chaque configuration,
     methode et taille de BASES_ROM. Retourne (lignes de modele_reduit.csv, temps du SEM complet pour une source)."""
     t0 = time.perf_counter()
-    S = cw.simulate_snapshots(p, p.g[:, p.train])
+    S = simulate_snapshots(p, p.g[:, p.train])
     t_train = time.perf_counter() - t0
-    U = np.concatenate([cw.simulate_snapshots(p, p.g[:, p.test[i:i + batch]]) for i in range(0, p.test.size, batch)], 1)
-    t_sem = measure_time(p, lambda s: cw.Leapfrog(p, p.g[:, [s]])).sum()
+    U = np.concatenate([simulate_snapshots(p, p.g[:, p.test[i:i + batch]]) for i in range(0, p.test.size, batch)], 1)
+    t_sem = measure_time(p, lambda s: Leapfrog(p, p.g[:, [s]])).sum()
     x_train, rows = p.x_sources[p.train], []
     for config, (iF, iR) in p.configs.items():
         part, w = split_problem(p, iF, iR), p.w[iR]
@@ -441,7 +424,7 @@ def projection_data(p, batch, n_bases):
 
     def snapshots(sources):
         """Champs (ddl hors region SEM, source, instant) des sources demandees."""
-        return cw.simulate_snapshots(p, p.g[:, sources])[p.idx_R]
+        return simulate_snapshots(p, p.g[:, sources])[p.idx_R]
 
     bases, sigmas = build_bases(snapshots(p.train), w)
     return bases, sigmas, w, compute_errors(snapshots, w, p.x_sources, p.train, p.test, bases, batch, n_bases)

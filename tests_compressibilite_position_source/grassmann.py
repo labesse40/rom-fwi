@@ -41,6 +41,17 @@ def principal_angles(P0, P1, w):
     return np.where(cos > np.sqrt(0.5), np.arcsin(sin[::-1]), np.arccos(cos))
 
 
+def largest_angles(bases, w, n, step=1):
+    """Plus grand angle principal entre les bases i et i + step, tronquees a n modes, pour chaque i : proche de 0, les
+    deux espaces se ressemblent ; proche de pi/2, une direction de l'un est absente de l'autre."""
+    return np.array([principal_angles(P[:, :n], Q[:, :n], w)[-1] for P, Q in zip(bases, bases[step:])])
+
+
+def left_node(mu, x):
+    """Numero i du noeud tel que x soit entre mu[i] et mu[i + 1] (premier ou dernier intervalle si x est dehors)."""
+    return int(np.clip(np.searchsorted(mu, x), 1, mu.size - 1)) - 1
+
+
 def grassmann_log(P0, P1, w):
     """(Psi, beta) : Psi = Log_{span P0}(span P1), tangent en P0, et beta le plus grand angle principal."""
     sq = np.sqrt(w)[:, None]
@@ -93,8 +104,8 @@ class GrassmannInterpolator:
         """(noeuds retenus, reference) : l'intervalle qui contient x, elargi du cote le plus proche jusqu'a
         n_nodes noeuds (par defaut, ceux de l'interpolateur)."""
         n, n_nodes = self.mu.size, n_nodes or self.n_nodes
-        hi = int(np.clip(np.searchsorted(self.mu, x), 1, n - 1))
-        lo = hi - 1
+        lo = left_node(self.mu, x)
+        hi = lo + 1
         while hi - lo + 1 < n_nodes:
             if hi == n - 1 or (lo > 0 and x - self.mu[lo - 1] <= self.mu[hi + 1] - x):
                 lo -= 1

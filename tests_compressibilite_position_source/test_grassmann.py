@@ -13,6 +13,7 @@ import erreur_distance_sources as ed
 import erreur_frequence as ef
 import grassmann as gr
 import grassmann_wave_equation as gw
+from sem2d_depot import simulate_snapshots, source_matrix
 from test_compressibilite_wave_equation import OPTIONS, _problem
 
 N_X, N = 300, 8
@@ -272,17 +273,23 @@ def test_fallback_to_two_nodes():
 
 
 # --------------------------------------------------- grassmann_wave_equation.py
+def _projection_errors(Phi, S, w, sizes):
+    """Erreur de projection de S (ddl, instant) sur les N premiers modes de Phi, calculee par gw.captured_errors."""
+    WS = w[:, None] * S
+    return gw.captured_errors(Phi.T @ WS, np.sum(WS * S), sizes)
+
+
 def test_projection_errors_match_residual_and_eckart_young():
     rng = np.random.default_rng(1)
     w = _weights(rng)
     S = rng.standard_normal((N_X, 25)) * 0.8 ** np.arange(25)
     Phi, sigma = cw.pod_svd(S, w)
     sizes = [1, 5, 10, 20, 24]
-    err = gw.projection_errors(Phi, S, w, sizes)
+    err = _projection_errors(Phi, S, w, sizes)
     residual = [_norm(S - Phi[:, :n] @ (Phi[:, :n].T @ (w[:, None] * S)), w) / _norm(S, w) for n in sizes]
     assert np.allclose(err, residual, rtol=1e-6, atol=1e-10)
     assert np.allclose(err, np.sqrt(cw.residual_energy(sigma)[np.array(sizes) - 1]), rtol=1e-6, atol=1e-10)
-    assert np.isnan(gw.projection_errors(Phi[:, :10], S, w, [20])[0])            # N > nombre de modes
+    assert np.isnan(_projection_errors(Phi[:, :10], S, w, [20])[0])            # N > nombre de modes
 
 
 def test_group_singular_values_give_the_neglected_energy():
@@ -297,7 +304,7 @@ def test_group_singular_values_give_the_neglected_energy():
     for Phi, sigma, group in ((local[2], sigmas["locale"][2], S[:, 2]),
                               (pairs[1], sigmas["paire"][1], S[:, 1:3].reshape(N_X, -1)),
                               (glob, sigmas["globale"][0], S.reshape(N_X, -1))):
-        assert np.allclose(gw.projection_errors(Phi, group, w, [1, 4, 8]) ** 2, cw.residual_energy(sigma)[[0, 3, 7]])
+        assert np.allclose(_projection_errors(Phi, group, w, [1, 4, 8]) ** 2, cw.residual_energy(sigma)[[0, 3, 7]])
 
 
 def test_summarize():
@@ -332,13 +339,13 @@ def test_online_models_match_hybrid(config):
     p = _problem(*DENSE)
     iF, iR = p.configs[config]
     w, x_train, n = p.w[iR], p.x_sources[p.train], 4
-    S = cw.simulate_snapshots(p, p.g[:, p.train])[iR]
+    S = simulate_snapshots(p, p.g[:, p.train])[iR]
     part = gw.split_problem(p, iF, iR)
     local, pairs, glob = (gw.pod_groups(S, w, k)[0] for k in (1, 2, p.train.size))
     assert (len(local), len(pairs), len(glob)) == (17, 16, 1)
     s = p.test[3]
     x, g = p.x_sources[s], p.g[:, [s]]
-    i = gw.left_node(x_train, x)
+    i = gr.left_node(x_train, x)
     assert x_train[i] <= x <= x_train[i + 1]
     expected = {"grassmann_2": gr.GrassmannInterpolator(x_train, [P[:, :n] for P in local], w, 2, gw.MARGE)(x),
                 "grassmann_6": gr.GrassmannInterpolator(x_train, [P[:, :n] for P in local], w, 6, gw.MARGE, True)(x),
@@ -453,7 +460,7 @@ def test_distance_study(tmp_path, monkeypatch):
         assert rows[25, "voisin", n] < rows[7, "voisin", n]
     # Calcul direct pour h = (x_hi - x_lo) / 12 et la methode `voisin`
     x_train, x_test, w = np.linspace(x_lo, x_hi, 13), ed.test_positions(x_lo, x_hi), p.w[p.idx_R]
-    S, U = (cw.simulate_snapshots(p, cw.source_matrix(p, x))[p.idx_R] for x in (x_train, x_test))
+    S, U = (simulate_snapshots(p, source_matrix(p, x))[p.idx_R] for x in (x_train, x_test))
     local = gw.pod_groups(S, w, 1)[0]
     direct = []
     for j, x in enumerate(x_test):

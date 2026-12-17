@@ -27,6 +27,7 @@ from matplotlib.ticker import NullFormatter
 
 import compressibilite_wave_equation as cw
 import grassmann_wave_equation as gw
+from sem2d_depot import simulate_snapshots, source_matrix
 
 TAILLES = (45, 60, 80)                                     # N fixes, une figure chacun
 DISTANCES = (28.0, 20.0, 14.0, 10.0, 7.0, 5.0, 3.5, 2.5)   # distances h entre sources d'entrainement (m)
@@ -58,7 +59,7 @@ def study_distance(p, a):
 
     def simulate(x):
         """Champs (ddl hors region SEM, source, instant) des sources placees en x."""
-        return np.concatenate([cw.simulate_snapshots(p, cw.source_matrix(p, x[i:i + a.taille_lot]))[p.idx_R]
+        return np.concatenate([simulate_snapshots(p, source_matrix(p, x[i:i + a.taille_lot]))[p.idx_R]
                                for i in range(0, x.size, a.taille_lot)], axis=1)
 
     x_test = test_positions(x_lo, x_hi)

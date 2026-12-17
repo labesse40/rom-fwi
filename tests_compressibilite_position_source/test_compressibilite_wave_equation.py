@@ -9,7 +9,7 @@ import pytest
 import scipy.linalg as sla
 
 import compressibilite_wave_equation as cw
-from sem2d_depot import ricker
+from sem2d_depot import Leapfrog, ricker, simulate_snapshots, source_matrix
 
 OPTIONS = ("--modele gradient_vertical --f0 4 --lengths 600 1000 --elements 12 20 --degree 3 --t-final 0.6 "
            "--n-snapshots 20 --n-sources 12 --n-train 4 --source-y 60 --source-width 15 --geometrie bande "
@@ -27,7 +27,7 @@ def _problem(*extra):
 def _candidates(order=2):
     """Snapshots d'entrainement de u et de ses derivees en x_s : liste de tableaux (ddl, n)."""
     p = _problem()
-    return [cw.simulate_snapshots(p, cw.source_matrix(p, p.x_sources[p.train], k)).reshape(p.free.size, -1)
+    return [simulate_snapshots(p, source_matrix(p, p.x_sources[p.train], k)).reshape(p.free.size, -1)
             for k in range(order + 1)]
 
 
@@ -48,7 +48,7 @@ def _pod(p, iR, n):
 def _trajectories(p, iF, iR, Phi, src):
     """Champs du SEM complet et du modele couple a tous les pas : (nsteps, ddl) chacun."""
     g = p.g[:, [src]]
-    exact, model, ue, uh = cw.Leapfrog(p, g), cw.Hybrid(p, iF, iR, Phi, g), [], []
+    exact, model, ue, uh = Leapfrog(p, g), cw.Hybrid(p, iF, iR, Phi, g), [], []
     for n in range(p.nsteps):
         exact.advance(n)
         model.advance(n)
@@ -103,13 +103,13 @@ def test_taylor_sources_match_finite_differences():
     xs = p.x_sources[[3]]
     errs = []
     for h in (1.0, 0.5):
-        gm, g0, gp = (cw.source_matrix(p, xs + d) for d in (-h, 0, h))
-        errs.append([np.linalg.norm(cw.source_matrix(p, xs, k) - fd) / np.linalg.norm(fd)
+        gm, g0, gp = (source_matrix(p, xs + d) for d in (-h, 0, h))
+        errs.append([np.linalg.norm(source_matrix(p, xs, k) - fd) / np.linalg.norm(fd)
                      for k, fd in ((1, (gp - gm) / (2 * h)), (2, (gp - 2 * g0 + gm) / h ** 2))])
     errs = np.array(errs)
     assert errs.max() < 2e-3 and np.all(np.abs(errs[0] / errs[1] - 4) < 0.1)
-    fd = (cw.simulate_snapshots(p, gp) - cw.simulate_snapshots(p, gm)) / (2 * h)
-    tangent = cw.simulate_snapshots(p, cw.source_matrix(p, xs, 1))
+    fd = (simulate_snapshots(p, gp) - simulate_snapshots(p, gm)) / (2 * h)
+    tangent = simulate_snapshots(p, source_matrix(p, xs, 1))
     assert np.linalg.norm(tangent - fd) < 1e-3 * np.linalg.norm(fd)
 
 
@@ -120,7 +120,7 @@ def test_leapfrog_matches_naive_formula():
     g = p.g[:, [0, 3, 7]]
     m, s, dt = p.m[:, None], p.s[:, None], p.dt
     u, prev = np.zeros_like(g), 0.5 * dt ** 2 * p.ft[0] * g / m
-    batch, single = cw.Leapfrog(p, g), cw.Leapfrog(p, g[:, [1]])
+    batch, single = Leapfrog(p, g), Leapfrog(p, g[:, [1]])
     for n in range(p.nsteps):
         rhs = 2 * m * u - dt ** 2 * (p.R @ u) - (m - 0.5 * dt * s) * prev + dt ** 2 * p.ft[n] * g
         u, prev = rhs / (m + 0.5 * dt * s), u
@@ -139,7 +139,7 @@ def test_leapfrog_matches_repo_solver():
             return np.exp(-((x - p.x_sources[k]) ** 2 + (y - 60) ** 2) / (2 * 15 ** 2)) * ricker(t, 4.0)
 
         *_, ref = p.solver.simulate(np.zeros(p.mesh.ndof), p.dt, p.nsteps // 2, source=source)
-        u = cw.simulate_snapshots(p, p.g[:, [k]], steps=np.array([p.nsteps // 2]))[:, 0, 0]
+        u = simulate_snapshots(p, p.g[:, [k]], steps=np.array([p.nsteps // 2]))[:, 0, 0]
         assert np.linalg.norm(u - ref[p.free]) < 1e-6 * np.linalg.norm(ref)
 
 
@@ -171,7 +171,7 @@ def test_hybrid_is_exact_if_the_trajectory_is_in_the_basis():
     p = _problem()
     iF, iR = p.idx_F, p.idx_R
     src = p.test[2]
-    trajectory = cw.simulate_snapshots(p, p.g[:, [src]], steps=np.arange(1, p.nsteps + 1))[:, 0]
+    trajectory = simulate_snapshots(p, p.g[:, [src]], steps=np.arange(1, p.nsteps + 1))[:, 0]
     Phi, sigma = cw.pod_svd(trajectory[iR], p.w[iR])
     keep = np.sum(sigma > 1e-13 * sigma[0])
     assert keep < iR.size

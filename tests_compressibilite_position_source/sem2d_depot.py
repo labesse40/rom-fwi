@@ -8,14 +8,15 @@ r"""Equation d'onde acoustique 2D avec le solveur SEM du depot (utilities2D), po
 Semi-discretisation M u'' + S u' + R u = F(t), leapfrog :
     (M + dt/2 S) u^{n+1} = (2M - dt^2 R) u^n - (M - dt/2 S) u^{n-1} + dt^2 F^n.
 
-Ce module ne contient PAS de solveur : tout ce qui est discretisation vient du depot.
+La discretisation vient du depot :
   * M, R, S et les poids W : utilities2D.sem.kernels (build_mass_acoustic_sem, build_stiffness_acoustic_sem,
     build_damping_sem), assembles sur un utilities2D.sem.mesh.Domain ;
   * pas de temps : utilities2D.solvers.acoustic.AcousticSolver2D.execute() (factorisation de M + dt/2 S,
     champs Pn0/Pn1/Pn2 en float32, surface libre par mise a zero de la ligne y = 0) ;
   * points et poids GLL : utilities2D.sem.kernels.gauss_lobatto_points_weights (sur [0, 1]).
-Il fournit seulement la definition du probleme (modeles de vitesse, ondelette de Ricker, geometrie du maillage,
-source repartie) et une interface commune (SEM2DSolver) aux scripts.
+Ce module fournit la definition du probleme (modeles de vitesse, ondelette de Ricker, geometrie du maillage, source
+repartie), une interface commune (SEM2DSolver) et une seule boucle en temps propre a ces scripts : Leapfrog, le meme
+schema en float64 pour un lot de sources (champs du depot en float32, une source a la fois).
 
 Contraintes du solveur du depot (une configuration non disponible leve une exception) :
   * elements CARRES (hx = hy) ;
@@ -47,16 +48,17 @@ from dataclasses import dataclass
 from math import prod
 from typing import Callable, Iterator
 
+import numba
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from mpi4py import MPI
+from numpy.polynomial.hermite_e import hermeval
 
 from utilities2D.sem.kernels import (build_damping_sem, build_mass_acoustic_sem, build_stiffness_acoustic_sem,
                                      gauss_lobatto_points_weights)
 from utilities2D.sem.mesh import Domain
 from utilities2D.solvers.acoustic import AcousticSolver2D
-from utilities2D.solvers.rom import AcousticSolver2DRom
 
 Array = np.ndarray
 # Les fonctions de (x, y) sont vectorisees : elles recoivent et renvoient des tableaux.
@@ -355,46 +357,81 @@ class SEM2DSolver:
         return float(0.5 * dv @ (self.mass * dv) / dt**2 + 0.5 * current @ (self.stiffness @ previous))
 
 
-# --------------------------------------------------------------------------- Gram-Schmidt MOR-TL du depot
-def gram_schmidt_depot(solver: SEM2DSolver, candidates: list[Array], eps: float, buffer_size: int = 100) -> Array:
-    """Base reduite construite par le Gram-Schmidt du MOR-TL du depot, sur des snapshots deja calcules.
+# --------------------------------------------------------------------------- simulation par lots de sources
+# Meme schema que SEM2DSolver.simulate, en float64 et pour plusieurs sources a la fois. `p` est l'objet construit par
+# compressibilite_wave_equation.build_problem (operateurs restreints aux ddl libres, dt, ft, snap, sources).
+def source_matrix(p, x_sources, order=0):
+    """Second membre spatial g de l'equation pour chaque position x_s : tableau (ddl, source).
 
-    Utilise un AcousticSolver2DRom (meme maillage, modele et bords que ``solver``) et ses methodes, telles que la
-    FWI MOR-TL les appelle pendant la propagation :
-      * gram_schmidt_mpi_buffer(ordre) : Gram-Schmidt tronque en norme R (raideur, <u, v>_R = u^T R v), par
-        paquets de ``buffer_size`` snapshots, CGS2 puis Cholesky. Un candidat v est garde si
-        ||v - P v||_R^2 > eps ||v||_R^2, P projection sur la base DEJA construite pour le MEME ordre ; les
-        vecteurs sont stockes en float32 ;
-      * create_final_basis : tous les ordres reunis, tries par instant de capture, puis Gram-Schmidt modifie final
-        (vecteur ecarte si sa norme R residuelle au carre est < eps).
+    order = 0 : la source gaussienne W exp(-|x - x_s|^2 / (2 sigma^2)). order = k >= 1 (MOR-TL) : sa derivee k-ieme par
+    rapport a x_s, ou apparait le polynome d'Hermite He_k ; simuler avec cette source donne d^k u / dx_s^k."""
+    x, y = p.mesh.coordinates[p.free].T
+    xi, eta = (x[:, None] - x_sources) / p.sigma, (y[:, None] - p.source_y) / p.sigma
+    return p.W[:, None] * hermeval(xi, [0] * order + [1]) / p.sigma ** order * np.exp(-(xi ** 2 + eta ** 2) / 2)
 
-    candidates[k] : (ndof, n_k), snapshots de l'ordre k (0 : champ, k >= 1 : derivees de Taylor), colonnes dans
-    l'ordre de capture ; la colonne j de l'ordre k recoit l'instant de capture j * (L + 1) + k (L = ordre max),
-    de sorte que le tri final range les ordres d'une meme capture ensemble, comme dans la propagation du depot.
-    Retourne Phi (ndof, N) float64, R-orthonormee (a la precision float32 du depot).
-    """
-    L = len(candidates) - 1
-    (Lx, Ly), (Ix, Iy) = solver.mesh.lengths, solver.mesh.elements
-    rom = AcousticSolver2DRom(dt=1.0, min_time=0.0, max_time=1.0, source_type="ricker2", source_freq=1.0,
-                              L=[float(Lx), float(Ly)], Nxy=[int(Ix), int(Iy)], K=int(solver.mesh.degree),
-                              bound=solver.bound, freesurface=solver.freesurface, order_frechet=L, order_gs=L,
-                              epsilon_gs=float(eps), buffer_size_gs=int(buffer_size))
-    comm = MPI.COMM_WORLD
-    with contextlib.redirect_stdout(io.StringIO()):
-        rom.initialize(rank=0, comm=comm, vel=solver.c_element.copy())
-    rom.init_basis_capture()                                         # etat de capture (buffers, bases par ordre)
-    for k, C in enumerate(candidates):
-        if C.shape[0] != solver.mesh.ndof:
-            raise ValueError(f"ordre {k} : {C.shape[0]} lignes au lieu de ndof = {solver.mesh.ndof}")
-        for j in range(C.shape[1]):
-            i = int(rom.buffer_iter[k])
-            rom.buffer_rom[k, i, :] = C[:, j]
-            rom.buffer_time_index[k, i] = j * (L + 1) + k
-            rom.buffer_iter[k] += 1
-            if rom.buffer_iter[k] == rom.buffer_size or j == C.shape[1] - 1:
-                rom.gram_schmidt_mpi_buffer(k, comm)
-                rom.buffer_iter[k] = 0
-                rom.buffer_rom[k] = 0.0
-    with contextlib.redirect_stdout(io.StringIO()):                  # "Number of ROM basis functions"
-        rom.create_final_basis(comm)
-    return np.asarray(rom.phi, dtype=float).T
+
+@numba.njit(cache=True)
+def leapfrog_batch(indptr, indices, data, u, prev, m2, minus, plus, dt2, f, g, out):
+    """Un pas de temps du SEM pour un lot de sources (une par colonne), ecrit dans `out` :
+        out = (m2 u - dt2 R u - minus prev + dt2 f g) / plus
+    Meme produit par R (CSR) que csr_matvec du depot, mais R n'est lue qu'une fois pour tout le lot."""
+    n, B = u.shape
+    Ru = np.empty(B)
+    for i in range(n):
+        Ru[:] = 0.0
+        # ligne i du produit R u, pour toutes les sources
+        for jj in range(indptr[i], indptr[i + 1]):
+            v, j = data[jj], indices[jj]
+            for b in range(B):
+                Ru[b] += v * u[j, b]
+        for b in range(B):
+            out[i, b] = (m2[i] * u[i, b] - dt2 * Ru[b] - minus[i] * prev[i, b] + dt2 * f * g[i, b]) / plus[i]
+
+
+@numba.njit(cache=True)
+def leapfrog_single(u, prev, Ru, m2, minus, plus, dt2, f, g, out):
+    """Un pas de temps du SEM pour une seule source : meme formule que leapfrog_batch, Ru deja calcule (le produit creux
+    de scipy est alors plus rapide)."""
+    for i in range(u.shape[0]):
+        out[i] = (m2[i] * u[i] - dt2 * Ru[i] - minus[i] * prev[i] + dt2 * f * g[i]) / plus[i]
+
+
+class Leapfrog:
+    """Simulation SEM pas a pas, pour les sources g (une par colonne), sur tous les ddl ou seulement sur `idx` :
+        (M + dt/2 S) u^{n+1} = 2 M u^n - dt^2 R u^n - (M - dt/2 S) u^{n-1} + dt^2 f_n g
+    M et S sont diagonales : chaque pas est explicite, sans systeme a resoudre. Depart au repos.
+    `u` est le champ courant ; c'est un tampon reutilise : le copier pour le garder."""
+
+    def __init__(self, p, g, idx=None):
+        """Prepare les coefficients du schema et les trois champs u^{n-1} (prev), u^n (u) et u^{n+1} (next)."""
+        R, m, s = p.R, p.m, p.s
+        if idx is not None:
+            R, m, s, g = R[idx][:, idx], m[idx], s[idx], g[idx]
+        self.R, self.ft, self.dt2 = R, p.ft, p.dt ** 2
+        self.m2, self.minus, self.plus = 2 * m, m - 0.5 * p.dt * s, m + 0.5 * p.dt * s
+        self.g = np.ascontiguousarray(g)
+        self.u = np.zeros_like(self.g)
+        # u^{-1} tel que le champ et sa vitesse soient nuls a t = 0 (ordre 2)
+        self.prev = 0.5 * self.dt2 * p.ft[0] * self.g / m[:, None]
+        self.next = np.empty_like(self.g)
+
+    def advance(self, n):
+        """Passe de u^n a u^{n+1}, puis echange les trois tampons."""
+        diag = self.m2, self.minus, self.plus, self.dt2, self.ft[n]
+        if self.g.shape[1] == 1:
+            leapfrog_single(self.u[:, 0], self.prev[:, 0], self.R @ self.u[:, 0], *diag, self.g[:, 0], self.next[:, 0])
+        else:
+            leapfrog_batch(self.R.indptr, self.R.indices, self.R.data, self.u, self.prev, *diag, self.g, self.next)
+        self.prev, self.u, self.next = self.u, self.next, self.prev
+
+
+def simulate_snapshots(p, g, steps=None):
+    """Lance le SEM complet pour les sources g et garde le champ aux pas `steps` (defaut : p.snap).
+    Retourne un tableau (ddl, source, instant)."""
+    steps = p.snap if steps is None else steps
+    sem, out = Leapfrog(p, g), []
+    for n in range(steps[-1]):
+        sem.advance(n)
+        if n + 1 in steps:
+            out.append(sem.u.copy())
+    return np.stack(out, axis=2)
